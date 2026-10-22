@@ -33,6 +33,18 @@
             "state" : "translated",
             "value" : "KENNI usa la cámara para escanear códigos QR de contactos."
           }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KENNI utilise l'appareil photo pour scanner les codes QR des contacts."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KENNI usa la fotocamera per scansionare i codici QR dei contatti."
+          }
         }
       }
     },
@@ -55,6 +67,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "KENNI usa Face ID para proteger tu identidad y confirmar que eres realmente tú."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KENNI utilise Face ID pour protéger ton identité et confirmer que c'est bien toi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KENNI usa Face ID per proteggere la tua identità e confermare che sei davvero tu."
           }
         }
       }

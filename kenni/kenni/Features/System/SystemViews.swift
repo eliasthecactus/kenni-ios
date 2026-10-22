@@ -35,7 +35,7 @@ struct StoreErrorView: View {
         }
         .padding(24)
         .background(Color.kenniBackground)
-        .confirmationDialog(L("Clear local data?"), isPresented: $confirmReset,
+        .confirmationDialog(L("Remove contacts and history from this phone?"), isPresented: $confirmReset,
                             titleVisibility: .visible) {
             Button(L("Clear local data"), role: .destructive) {
                 StoreFiles.removeDefaultStore()

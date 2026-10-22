@@ -7,7 +7,9 @@ Cryptographic identity verification for the internet age: exchange keys with peo
 in a chat, anywhere — is really them. Via a signed push confirmation, or fully offline with
 spoken challenge codes.
 
-- **Stack:** Swift, SwiftUI, iOS 17+, SwiftData, CryptoKit, VisionKit. No third-party packages.
+- **Stack:** Swift, SwiftUI, iOS 17+, SwiftData, CryptoKit, VisionKit, ActivityKit. No third-party packages.
+- **Targets:** `kenni` (app), `KenniWidgets` (Live Activity for running live checks), tests.
+- **Languages:** English, German, French, Italian, Spanish.
 - **Project:** `kenni/kenni.xcodeproj`
 - **Plan:** see [`../PLAN.md`](../PLAN.md) (architecture §7, crypto §2–4, App Store §8)
 
@@ -15,10 +17,35 @@ spoken challenge codes.
 
 | Repo / site | Purpose | Deployed at |
 |---|---|---|
-| `kenni-api` | Push relay + link exchange (Vapor) | https://kenniapi.benavo.ch |
+| `kenni-api` | Push relay, business directory and admin portal (Vapor) | https://kenniapi.benavo.ch |
 | benavo.ch | Landing, Universal Links (AASA), `/x` exchange page, privacy | https://benavo.ch/apps/kenni |
 
 Security notes: [`SECURITY.md`](SECURITY.md).
+
+## Features
+
+- **Contacts:** exchange signed identity cards by QR or link; warnings when a new key
+  arrives under a name you already have; your own nickname per contact.
+- **Live check:** a signed "is it really you?" to the contact's phone, answered in the
+  app or straight from the notification. While waiting, a Live Activity shows the
+  countdown on the lock screen and in the Dynamic Island.
+- **Offline codes** and **in-person QR checks** without any network.
+- **Scam alert:** a denied or invalid answer opens a full-screen "hang up now" warning.
+- **Family:** mark family contacts, let chosen contacts get an (end-to-end encrypted)
+  alert when one of your checks fails, and **simple mode** — bigger text, one tap per
+  person — for parents and grandparents.
+- **Businesses:** check a representative's one-time PIN (with their name), or receive
+  an outbound confirmation when an approved business contacts you by your KENNI ID.
+  Business devices see when their PIN is used and can confirm themselves to customers.
+
+### Managed (MDM) business devices
+
+Push these keys as the app's managed configuration and the device enrolls itself:
+
+| Key | Value |
+|---|---|
+| `kenniBusinessEnrollment` | The `kenni://business/enroll?token=…` link from the admin portal |
+| `kenniAgentName` | Optional: the representative name shown to customers |
 
 ## Releases
 
@@ -50,6 +77,7 @@ Developer account, **not** in the repo. The workflow imports it from four
 | `BUILD_CERTIFICATE_BASE64` | Your signing certificate, `base64 -i cert.p12 \| pbcopy` |
 | `P12_PASSWORD` | Password of that `.p12` |
 | `BUILD_PROVISION_PROFILE_BASE64` | Your provisioning profile, `base64`'d `.mobileprovision` |
+| `WIDGETS_PROVISION_PROFILE_BASE64` | Same, for the Live Activity extension `ch.benavo.kenni.Widgets` |
 | `KEYCHAIN_PASSWORD` | Any random string; guards the runner's throwaway keychain |
 
 Export both from Xcode → **Settings → Accounts** → your team, then add the secrets

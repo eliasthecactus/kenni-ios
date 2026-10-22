@@ -1,0 +1,22 @@
+name: Test
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app
+      - name: Unit tests
+        run: |
+          xcodebuild test \
+            -project kenni/kenni.xcodeproj \
+            -scheme kenni \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -only-testing:kenniTests \
+            CODE_SIGNING_ALLOWED=NO

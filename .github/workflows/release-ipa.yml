@@ -18,6 +18,8 @@ jobs:
       BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
       P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
       BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+      # Profile for the Live Activity extension (ch.benavo.kenni.Widgets).
+      WIDGETS_PROVISION_PROFILE_BASE64: ${{ secrets.WIDGETS_PROVISION_PROFILE_BASE64 }}
       KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
 
     steps:
@@ -53,6 +55,12 @@ jobs:
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           echo -n "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode \
             > "$HOME/Library/MobileDevice/Provisioning Profiles/kenni.mobileprovision"
+          if [[ -z "$WIDGETS_PROVISION_PROFILE_BASE64" ]]; then
+            echo "::error::Missing WIDGETS_PROVISION_PROFILE_BASE64 (profile for ch.benavo.kenni.Widgets). See README."
+            exit 1
+          fi
+          echo -n "$WIDGETS_PROVISION_PROFILE_BASE64" | base64 --decode \
+            > "$HOME/Library/MobileDevice/Provisioning Profiles/kenni-widgets.mobileprovision"
 
       - name: Resolve version from tag
         id: version
@@ -99,4 +107,5 @@ jobs:
         run: |
           KEYCHAIN_PATH="$RUNNER_TEMP/kenni-signing.keychain-db"
           security delete-keychain "$KEYCHAIN_PATH" || true
-          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/kenni.mobileprovision"
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/kenni.mobileprovision" \
+                "$HOME/Library/MobileDevice/Provisioning Profiles/kenni-widgets.mobileprovision"

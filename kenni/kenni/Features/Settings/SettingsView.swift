@@ -134,17 +134,19 @@ struct SettingsView: View {
             } label: {
                 Label(L("Your name"), systemImage: "person.crop.circle")
             }
-            LabeledContent(L("Fingerprint"),
-                           value: identityStore.identity?.fingerprint ?? "—")
-                .font(.system(.footnote, design: .monospaced))
+            LabeledContent(L("Fingerprint")) {
+                Text(identityStore.identity?.fingerprint ?? "—")
+                    .font(.system(.footnote, design: .monospaced))
+            }
             if let kenniID = identityStore.identity?.kenniID {
                 Button {
                     UIPasteboard.general.string = kenniID
                     copiedID = true
                 } label: {
-                    LabeledContent(L("KENNI ID for businesses"),
-                                   value: copiedID ? L("Copied") : kenniID)
-                        .font(.system(.footnote, design: .monospaced))
+                    LabeledContent(L("KENNI ID for businesses")) {
+                        Text(copiedID ? L("Copied") : kenniID)
+                            .font(.system(.footnote, design: .monospaced))
+                    }
                 }
                 .foregroundStyle(.primary)
             }

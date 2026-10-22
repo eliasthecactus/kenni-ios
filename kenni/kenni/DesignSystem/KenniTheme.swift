@@ -23,18 +23,9 @@ extension Color {
     static let kenniSky = Color(hex: 0x1F9CE6)
     static let kenniCyan = Color(hex: 0x12BCD7)
 
-    /// Ink in dark mode, system background in light mode.
-    static let kenniBackground = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x0C / 255, green: 0x0B / 255, blue: 0x1D / 255, alpha: 1)
-            : .systemBackground
-    })
-
-    static let kenniCard = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x17 / 255, green: 0x16 / 255, blue: 0x2C / 255, alpha: 1)
-            : .secondarySystemBackground
-    })
+    /// KENNI is dark-only (UIUserInterfaceStyle = Dark), so these are fixed.
+    static let kenniBackground = Color(hex: 0x0C0B1D)
+    static let kenniCard = Color(hex: 0x17162C)
 }
 
 enum KenniGradient {

@@ -52,16 +52,9 @@ struct DebugInfoView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// Xcode/dev builds ship the sandbox entitlement; TestFlight & App Store
-    /// builds are re-signed for production. This mirrors which APNs endpoint the
-    /// server must use for this device's token.
-    private var apnsEnvironment: String {
-        #if DEBUG
-        "development (sandbox)"
-        #else
-        "production"
-        #endif
-    }
+    /// Read from the provisioning profile (see `APNSEnvironment`); the relay
+    /// sends this device's pushes to the matching APNs endpoint.
+    private var apnsEnvironment: String { APNSEnvironment.current }
 
     /// Long-press any value to copy it.
     @ViewBuilder private func field(_ label: String, _ value: String) -> some View {

@@ -207,7 +207,8 @@ private struct ContactRow: View {
                 Text(contact.displayName)
                     .font(.headline)
                     .foregroundStyle(.primary)
-                Text(contact.fingerprint)
+                // The short form fits on one line; the detail page shows it all.
+                Text(KenniIdentity.kenniID(of: contact.idKey))
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
