@@ -7,7 +7,12 @@ import Observation
 
 /// App lock: Face ID / Touch ID (with system passcode fallback) via LocalAuthentication.
 /// If the device has neither biometrics nor a passcode, a 6-digit KENNI PIN
-/// (salted SHA256 in the Keychain) takes over.
+/// (PBKDF2 in the Keychain) takes over.
+///
+/// `authenticate(reason:)` is the one gate for anything done in the user's name
+/// (signing, showing the recovery phrase, changing the lock, resetting): it
+/// uses whichever method is configured, so PIN-only devices work everywhere.
+@MainActor
 @Observable
 final class AppLockManager {
     enum Method: String {
@@ -15,16 +20,29 @@ final class AppLockManager {
         case pin        // custom KENNI PIN
     }
 
+    /// A pending PIN prompt, shown by `PINPromptHost` on top of everything.
+    struct PINPrompt: Identifiable {
+        let id = UUID()
+        let reason: String
+        fileprivate let resume: (Bool) -> Void
+    }
+
     private static let methodKey = "kenni.applock.method"
     private static let pinService = "ch.benavo.kenni.applock"
     private static let pinAccount = "pin"
+    private static let failuresKey = "kenni.applock.failures"
+    private static let lockoutKey = "kenni.applock.lockoutUntil"
 
     var isLocked = true
     private(set) var lastAuthError: String?
+    private(set) var pinPrompt: PINPrompt?
 
     var method: Method? {
         get { UserDefaults.standard.string(forKey: Self.methodKey).flatMap(Method.init) }
-        set { UserDefaults.standard.set(newValue?.rawValue, forKey: Self.methodKey) }
+        set {
+            UserDefaults.standard.set(newValue?.rawValue, forKey: Self.methodKey)
+            NotificationCenter.default.post(name: .kenniLockMethodChanged, object: nil)
+        }
     }
 
     /// True when the device offers biometrics or a passcode.
@@ -36,6 +54,20 @@ final class AppLockManager {
         let context = LAContext()
         _ = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
         return context.biometryType
+    }
+
+    /// Confirms the owner is present, with the configured method. Unlocks the app
+    /// on success.
+    func authenticate(reason: String) async -> Bool {
+        if method == .pin {
+            return await withCheckedContinuation { continuation in
+                pinPrompt = PINPrompt(reason: reason) { [weak self] ok in
+                    self?.pinPrompt = nil
+                    continuation.resume(returning: ok)
+                }
+            }
+        }
+        return await unlockWithDeviceAuth(reason: reason)
     }
 
     func unlockWithDeviceAuth(reason: String) async -> Bool {
@@ -51,7 +83,26 @@ final class AppLockManager {
         }
     }
 
-    // MARK: PIN fallback
+    /// Resolves the current PIN prompt (called by `PINPromptHost`).
+    func finishPINPrompt(with pin: String?) -> PINResult {
+        guard let prompt = pinPrompt else { return .failed }
+        guard let pin else {
+            prompt.resume(false)
+            return .failed
+        }
+        let result = verifyPIN(pin)
+        if result == .accepted { prompt.resume(true) }
+        return result
+    }
+
+    // MARK: PIN
+
+    enum PINResult: Equatable {
+        case accepted
+        case failed
+        /// Too many wrong PINs; try again after this date.
+        case lockedOut(until: Date)
+    }
 
     func setPIN(_ pin: String) throws {
         var salt = [UInt8](repeating: 0, count: 16)
@@ -60,16 +111,44 @@ final class AppLockManager {
         }
         let digest = Self.hash(pin: pin, salt: Data(salt))
         try Self.storePinRecord(Data(salt) + digest)
+        resetFailures()
         method = .pin
     }
 
-    func verifyPIN(_ pin: String) -> Bool {
-        guard let record = Self.loadPinRecord(), record.count == 16 + 32 else { return false }
+    /// Wrong PINs back off: five free tries, then 30 s, 1 min, 5 min, 15 min, 1 h.
+    var lockoutUntil: Date? {
+        let until = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: Self.lockoutKey))
+        return until > Date() ? until : nil
+    }
+
+    func verifyPIN(_ pin: String) -> PINResult {
+        if let lockoutUntil { return .lockedOut(until: lockoutUntil) }
+        guard let record = Self.loadPinRecord(), record.count == 16 + 32 else { return .failed }
         let salt = record.prefix(16)
         let stored = Data(record.dropFirst(16))
-        let ok = Self.constantTimeEqual(Self.hash(pin: pin, salt: salt), stored)
-        if ok { isLocked = false; lastAuthError = nil }
-        return ok
+        guard Self.constantTimeEqual(Self.hash(pin: pin, salt: salt), stored) else {
+            return registerFailure()
+        }
+        resetFailures()
+        isLocked = false
+        lastAuthError = nil
+        return .accepted
+    }
+
+    private func registerFailure() -> PINResult {
+        let failures = UserDefaults.standard.integer(forKey: Self.failuresKey) + 1
+        UserDefaults.standard.set(failures, forKey: Self.failuresKey)
+        let delays: [TimeInterval] = [30, 60, 300, 900, 3_600]
+        guard failures >= 5 else { return .failed }
+        let delay = delays[min(failures - 5, delays.count - 1)]
+        let until = Date().addingTimeInterval(delay)
+        UserDefaults.standard.set(until.timeIntervalSince1970, forKey: Self.lockoutKey)
+        return .lockedOut(until: until)
+    }
+
+    private func resetFailures() {
+        UserDefaults.standard.removeObject(forKey: Self.failuresKey)
+        UserDefaults.standard.removeObject(forKey: Self.lockoutKey)
     }
 
     func lock() { isLocked = true }
@@ -138,11 +217,14 @@ final class AppLockManager {
             kSecAttrService as String: pinService,
             kSecAttrAccount as String: pinAccount,
         ]
-        SecItemDelete(base as CFDictionary)
-        var query = base
-        query[kSecValueData as String] = data
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let status = SecItemAdd(query as CFDictionary, nil)
+        let update: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(base as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(base.merging(update) { $1 } as CFDictionary, nil)
+        }
         guard status == errSecSuccess else { throw SeedVaultError.keychain(status) }
     }
 
@@ -157,5 +239,21 @@ final class AppLockManager {
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
         return result as? Data
+    }
+}
+
+extension Notification.Name {
+    static let kenniLockMethodChanged = Notification.Name("kenni.lockMethodChanged")
+}
+
+/// Device-owner check for flows outside the app lock (e.g. restoring an identity
+/// that is already in this phone's Keychain during onboarding). Passes when the
+/// phone has no passcode at all — there is nothing to check against then.
+enum DeviceOwner {
+    static func confirm(reason: String) async -> Bool {
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return true }
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
+                                                  localizedReason: reason)) ?? false
     }
 }

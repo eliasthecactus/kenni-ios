@@ -12,7 +12,7 @@ struct WelcomeView: View {
             Image(systemName: "checkmark.shield.fill")
                 .font(.system(size: 72, weight: .semibold))
                 .foregroundStyle(KenniGradient.primary)
-                .symbolEffect(.bounce, options: .nonRepeating)
+                .bounceOnAppear()
             VStack(spacing: 8) {
                 Text("KENNI")
                     .font(.system(size: 44, weight: .black))

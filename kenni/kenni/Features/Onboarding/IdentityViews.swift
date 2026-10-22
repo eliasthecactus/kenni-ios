@@ -229,8 +229,14 @@ struct RestoreView: View {
 
     private func identityRow(_ record: StoredIdentity, isMostRecent: Bool) -> some View {
         Button {
-            guard let identity = try? KenniIdentity(entropy: record.entropy) else { return }
-            model.restored(identity: identity, record: record, fromICloud: true)
+            Task {
+                // The Keychain chooser needs no phrase, so it needs the phone's
+                // owner: otherwise "re-run setup" would hand the identity to
+                // anyone holding the unlocked phone.
+                guard await DeviceOwner.confirm(reason: L("Confirm to restore this identity")),
+                      let identity = try? KenniIdentity(entropy: record.entropy) else { return }
+                model.restored(identity: identity, record: record, fromICloud: true)
+            }
         } label: {
             GradientBorderCard {
                 HStack(spacing: 14) {

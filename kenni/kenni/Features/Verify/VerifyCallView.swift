@@ -7,6 +7,7 @@ import SwiftData
 struct VerifyCallView: View {
     @Bindable var contact: Contact
     @Environment(IdentityStore.self) private var identityStore
+    @Environment(AppRouter.self) private var router
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
@@ -18,11 +19,16 @@ struct VerifyCallView: View {
         case invalid
         case timeout
         case unreachable
+        case busy
         case failed(String)
     }
 
+    /// Poll fallback; the answer push normally arrives first.
+    private static let pollInterval: Duration = .seconds(3)
+
     @State private var phase: Phase = .sending
-    @State private var pollTask: Task<Void, Never>?
+    @State private var request: VerifyRequestEnvelope?
+    @State private var activity = CheckActivity()
 
     var body: some View {
         NavigationStack {
@@ -31,25 +37,22 @@ struct VerifyCallView: View {
                 case .sending, .waiting:
                     waiting
                 case .verified:
-                    result(icon: "checkmark.seal.fill", style: AnyShapeStyle(KenniGradient.cool),
-                           title: L("It's really %@", contact.name),
-                           text: L("Their device signed the confirmation seconds ago. You can trust this conversation."))
-                case .denied:
-                    result(icon: "exclamationmark.octagon.fill", style: AnyShapeStyle(Color.kenniCoral),
-                           title: L("%@ says: that's NOT them!", contact.name),
-                           text: L("Stop the conversation. Someone is impersonating them."))
-                case .invalid:
-                    result(icon: "exclamationmark.octagon.fill", style: AnyShapeStyle(Color.kenniCoral),
-                           title: L("Invalid answer"),
-                           text: L("The reply wasn't correctly signed with %@'s key. Treat this as a warning.", contact.name))
+                    verifiedResult
+                case .denied, .invalid:
+                    // Shown by the scam alert cover.
+                    Spacer()
                 case .timeout:
                     result(icon: "clock.badge.questionmark", style: AnyShapeStyle(Color.kenniAmber),
                            title: L("No answer"),
                            text: L("No reply within 90 seconds. Try the offline codes, or reach them on a channel you already trust."))
                 case .unreachable:
                     result(icon: "wifi.slash", style: AnyShapeStyle(Color.kenniAmber),
-                           title: L("%@ can't be reached", contact.name),
+                           title: L("%@ can't be reached", contact.displayName),
                            text: L("They haven't enabled notifications yet, or you are offline. The offline codes always work."))
+                case .busy:
+                    result(icon: "hourglass", style: AnyShapeStyle(Color.kenniAmber),
+                           title: L("Too many checks right now"),
+                           text: L("Wait a minute and try again, or use the offline codes."))
                 case .failed(let message):
                     result(icon: "exclamationmark.triangle.fill", style: AnyShapeStyle(Color.kenniAmber),
                            title: L("Something went wrong"), text: message)
@@ -66,8 +69,25 @@ struct VerifyCallView: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: Binding(get: { phase == .denied || phase == .invalid },
+                                              set: { if !$0 { dismiss() } })) {
+            ScamAlertView(
+                title: phase == .denied
+                    ? L("%@ says: that's NOT them!", contact.displayName)
+                    : L("The reply wasn't signed with %@'s key.", contact.displayName),
+                message: L("Someone may be pretending to be %@.", contact.displayName)
+            ) { dismiss() }
+        }
         .task { await run() }
-        .onDisappear { pollTask?.cancel() }
+        .onChange(of: router.answeredRequestID) { _, id in
+            // The answer push arrived: fetch it now instead of at the next poll.
+            guard let id, id == request?.reqID else { return }
+            router.answeredRequestID = nil
+            Task { await fetchAnswer() }
+        }
+        .onDisappear {
+            if case .waiting = phase { Task { await activity.finish(phase: "expired") } }
+        }
     }
 
     private var waiting: some View {
@@ -87,13 +107,18 @@ struct VerifyCallView: View {
                     .font(.system(size: 40))
                     .foregroundStyle(KenniGradient.brand)
             }
-            Text(L("Asking %@ to confirm it's really them…", contact.name))
+            .accessibilityHidden(true)
+            Text(L("Asking %@ to confirm it's really them…", contact.displayName))
                 .font(.headline)
                 .multilineTextAlignment(.center)
             if case .waiting(let seconds) = phase {
                 Text(L("%d s", seconds))
                     .font(.system(.title3, design: .monospaced, weight: .bold))
                     .foregroundStyle(.secondary)
+                Text(L("You can go back to your call — the result shows on the lock screen."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
             Spacer()
             Button(L("Cancel")) { dismiss() }
@@ -108,13 +133,29 @@ struct VerifyCallView: View {
         return 1
     }
 
+    @ViewBuilder
+    private var verifiedResult: some View {
+        if contact.trustLevel == .verified {
+            result(icon: "checkmark.seal.fill", style: AnyShapeStyle(KenniGradient.cool),
+                   title: L("It's really %@", contact.displayName),
+                   text: L("Their device signed the confirmation seconds ago. You can trust this conversation."))
+        } else {
+            // Only as strong as the original exchange: for a contact added by
+            // link, this proves you're talking to whoever sent that link.
+            result(icon: "checkmark.circle.fill", style: AnyShapeStyle(KenniGradient.cool),
+                   title: L("Confirmed by %@'s phone", contact.displayName),
+                   text: L("The phone you added as %@ signed this seconds ago. You never verified this contact in person, so this is only as trustworthy as the way you got their code.", contact.displayName))
+        }
+    }
+
     private func result(icon: String, style: AnyShapeStyle, title: String, text: String) -> some View {
         VStack(spacing: 16) {
             Spacer()
             Image(systemName: icon)
                 .font(.system(size: 80, weight: .semibold))
                 .foregroundStyle(style)
-                .symbolEffect(.bounce, options: .nonRepeating)
+                .bounceOnAppear()
+                .accessibilityHidden(true)
             Text(title)
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
@@ -134,45 +175,70 @@ struct VerifyCallView: View {
         let envelope: VerifyRequestEnvelope
         do {
             envelope = try VerifyRequestEnvelope.make(identity: identity, to: contact.idKey)
-            try await api.sendVerifyRequest(envelope)
-        } catch APIError.http(404, _) {
-            phase = .unreachable
+            let deadline = Date(timeIntervalSince1970: envelope.ts + VerifyRequestEnvelope.ttl)
+            let activityToken = await activity.start(contactName: contact.displayName,
+                                                     deadline: deadline)
+            try await api.sendVerifyRequest(envelope, activityToken: activityToken)
+        } catch let error as APIError {
+            switch error.statusCode {
+            case 404: phase = .unreachable
+            case 429: phase = .busy
+            default: phase = .failed(L("The check couldn't be sent. Try again in a moment."))
+            }
+            await activity.finish(phase: "expired")
             return
         } catch {
             phase = .unreachable
+            await activity.finish(phase: "expired")
             return
         }
+        request = envelope
 
         let deadline = Date(timeIntervalSince1970: envelope.ts + VerifyRequestEnvelope.ttl)
         phase = .waiting(secondsLeft: Int(VerifyRequestEnvelope.ttl))
+        var lastPoll = Date.distantPast
         while Date() < deadline {
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(1))
             if Task.isCancelled { return }
+            guard case .waiting = phase else { return }
             phase = .waiting(secondsLeft: max(0, Int(deadline.timeIntervalSinceNow)))
-            guard let status = try? await api.status(reqID: envelope.reqID) else { continue }
-            if let payload = status.responsePayload {
-                settle(payload: payload, request: envelope)
-                return
+            if Date().timeIntervalSince(lastPoll) >= 3 {
+                lastPoll = Date()
+                await fetchAnswer()
             }
         }
-        record(succeeded: false)
-        phase = .timeout
+        guard case .waiting = phase else { return }
+        settle(.timeout)
     }
 
-    private func settle(payload: String, request: VerifyRequestEnvelope) {
+    private func fetchAnswer() async {
+        guard case .waiting = phase, let request, let identity = identityStore.identity,
+              let status = try? await APIClient(identity: identity).status(reqID: request.reqID),
+              let payload = status.responsePayload else { return }
         guard let answer = VerifyAnswerEnvelope(payloadString: payload),
               answer.isValid(request: request, responderKey: contact.idKey) else {
-            record(succeeded: false)
-            phase = .invalid
+            settle(.invalid)
             return
         }
-        record(succeeded: answer.answer)
-        phase = answer.answer ? .verified : .denied
+        settle(answer.answer ? .passed : .denied)
     }
 
-    private func record(succeeded: Bool) {
-        modelContext.insert(VerificationRecord(contactIdKey: contact.idKey,
-                                               kind: .call, succeeded: succeeded))
-        try? modelContext.save()
+    private func settle(_ outcome: VerificationOutcome) {
+        guard case .waiting = phase else { return }
+        VerificationLog.record(.call, outcome: outcome, contact: contact, in: modelContext,
+                               identity: identityStore.identity)
+        switch outcome {
+        case .passed: phase = .verified
+        case .denied: phase = .denied
+        case .invalid, .failed: phase = .invalid
+        case .timeout: phase = .timeout
+        }
+        let activityPhase = switch outcome {
+        case .passed: "verified"
+        case .denied: "denied"
+        case .invalid, .failed: "invalid"
+        case .timeout: "expired"
+        }
+        Task { await activity.finish(phase: activityPhase) }
     }
 }

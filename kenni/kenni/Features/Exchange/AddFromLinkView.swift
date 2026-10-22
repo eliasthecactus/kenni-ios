@@ -25,26 +25,15 @@ struct AddFromLinkView: View {
             VStack(spacing: 20) {
                 switch phase {
                 case .preview(let bundle):
-                    Spacer()
-                    Image(systemName: "person.crop.circle.badge.plus")
-                        .font(.system(size: 52))
-                        .foregroundStyle(KenniGradient.cool)
-                    Text(bundle.name)
-                        .font(.title2.bold())
-                    FingerprintBadge(fingerprint: bundle.fingerprint)
-                    Text(L("Received via link. A link is a good start — scanning each other in person makes it trustworthy."))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Spacer()
-                    Button(L("Add contact")) { add(bundle) }
-                        .buttonStyle(KenniPrimaryButtonStyle())
+                    ContactPreview(bundle: bundle, method: .link,
+                                   onAdd: { add(bundle, nickname: $0) },
+                                   onCancel: { dismiss() })
                 case .added(let name):
                     Spacer()
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 72, weight: .semibold))
                         .foregroundStyle(KenniGradient.cool)
-                        .symbolEffect(.bounce, options: .nonRepeating)
+                        .bounceOnAppear()
                     Text(L("%@ added — now let them scan you.", name))
                         .font(.title3.bold())
                         .multilineTextAlignment(.center)
@@ -98,21 +87,11 @@ struct AddFromLinkView: View {
         phase = .preview(bundle)
     }
 
-    private func add(_ bundle: IdentityBundle) {
-        guard let identity = identityStore.identity else { return }
+    private func add(_ bundle: IdentityBundle, nickname: String?) {
         do {
-            if let existing = contacts.first(where: { $0.idKey == bundle.id }) {
-                existing.name = bundle.name
-                existing.kaKey = bundle.ka
-            } else {
-                let secret = try Pairwise.secret(myAgreementKey: identity.agreementKey,
-                                                 theirAgreementKey: bundle.ka)
-                modelContext.insert(Contact(idKey: bundle.id, kaKey: bundle.ka,
-                                            name: bundle.name, pairwiseSecret: secret,
-                                            method: .link))
-            }
-            try modelContext.save()
-            phase = .added(bundle.name)
+            try ContactSaver.save(bundle, method: .link, nickname: nickname, contacts: contacts,
+                                  in: modelContext)
+            phase = .added(nickname ?? bundle.name)
         } catch {
             phase = .invalid
         }

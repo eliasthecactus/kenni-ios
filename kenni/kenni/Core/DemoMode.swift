@@ -53,7 +53,7 @@ enum DemoMode {
                 context.insert(UserProfile(name: "Elias"))
             }
             if try context.fetch(FetchDescriptor<Contact>()).isEmpty,
-               let me = identityStore.identity {
+               identityStore.identity != nil {
                 let demo: [(String, UInt8, TrustLevel, ExchangeMethod)] = [
                     ("Ladina Frehner", 0x01, .verified, .qr),
                     ("Marco Keller", 0x02, .exchanged, .qr),
@@ -65,19 +65,16 @@ enum DemoMode {
                         idKey: identity.signingKey.publicKey.rawRepresentation,
                         kaKey: identity.agreementKey.publicKey.rawRepresentation,
                         name: name,
-                        pairwiseSecret: try Pairwise.secret(
-                            myAgreementKey: me.agreementKey,
-                            theirAgreementKey: identity.agreementKey.publicKey.rawRepresentation),
                         trustLevel: trust,
                         method: method,
                         addedAt: Date().addingTimeInterval(-Double.random(in: 3...40) * 86_400))
                     if trust == .verified {
                         contact.verifiedAt = Date().addingTimeInterval(-2 * 86_400)
                         context.insert(VerificationRecord(
-                            contactIdKey: contact.idKey, kind: .inPerson, succeeded: true,
+                            contactIdKey: contact.idKey, kind: .inPerson, outcome: .passed,
                             date: Date().addingTimeInterval(-2 * 86_400)))
                         context.insert(VerificationRecord(
-                            contactIdKey: contact.idKey, kind: .call, succeeded: true,
+                            contactIdKey: contact.idKey, kind: .call, outcome: .passed,
                             date: Date().addingTimeInterval(-3_600)))
                     }
                     context.insert(contact)

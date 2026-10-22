@@ -58,7 +58,7 @@ struct VerifyInPersonView: View {
         case .showingChallenge:
             if let challenge {
                 VStack(spacing: 16) {
-                    Text(L("1. Let %@ scan this challenge in their KENNI.", contact.name))
+                    Text(L("1. Let %@ scan this challenge in their KENNI.", contact.displayName))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -74,12 +74,12 @@ struct VerifyInPersonView: View {
             }
         case .success:
             resultView(success: true,
-                       title: L("It's really %@", contact.name),
+                       title: L("It's really %@", contact.displayName),
                        subtitle: L("Their device holds the private key you exchanged. Contact upgraded to Verified."))
         case .failure:
             resultView(success: false,
                        title: L("Verification failed"),
-                       subtitle: L("That reply wasn't signed with %@'s key. Be careful.", contact.name))
+                       subtitle: L("That reply wasn't signed with %@'s key. Be careful.", contact.displayName))
         }
     }
 
@@ -88,19 +88,18 @@ struct VerifyInPersonView: View {
               let response = VerifyResponse(qrString: code),
               response.isValid(challenge: challenge, expectedKey: contact.idKey) else {
             checkState = .failure
-            record(success: false)
+            record(.failed)
             return
         }
         contact.trustLevel = .verified
         contact.verifiedAt = .now
-        record(success: true)
+        record(.passed)
         checkState = .success
     }
 
-    private func record(success: Bool) {
-        modelContext.insert(VerificationRecord(contactIdKey: contact.idKey,
-                                               kind: .inPerson, succeeded: success))
-        try? modelContext.save()
+    private func record(_ outcome: VerificationOutcome) {
+        VerificationLog.record(.inPerson, outcome: outcome, contact: contact, in: modelContext,
+                               identity: identityStore.identity)
     }
 
     private func resultView(success: Bool, title: String, subtitle: String) -> some View {
@@ -110,7 +109,7 @@ struct VerifyInPersonView: View {
                 .font(.system(size: 72, weight: .semibold))
                 .foregroundStyle(success ? AnyShapeStyle(KenniGradient.cool)
                                          : AnyShapeStyle(Color.kenniCoral))
-                .symbolEffect(.bounce, options: .nonRepeating)
+                .bounceOnAppear()
             Text(title)
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
@@ -157,7 +156,7 @@ struct VerifyInPersonView: View {
         }
         Task {
             // Signing in your name is exactly what Face ID is for.
-            guard await lock.unlockWithDeviceAuth(reason: L("Confirm that it is really you")),
+            guard await lock.authenticate(reason: L("Confirm that it is really you")),
                   let identity = identityStore.identity else {
                 proveError = L("Confirmation cancelled.")
                 return

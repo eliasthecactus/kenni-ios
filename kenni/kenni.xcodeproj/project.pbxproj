@@ -6,7 +6,18 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		3462F2A82FF80CE3008948E9 /* KenniWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3462F2A02FF80CE3008948E9 /* KenniWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
+		3462F2A92FF80CE3008948E9 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3462F2692FF80CE2008948E9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3462F2A32FF80CE3008948E9;
+			remoteInfo = KenniWidgets;
+		};
 		3462F2812FF80CE3008948E9 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 3462F2692FF80CE2008948E9 /* Project object */;
@@ -23,13 +34,38 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		3462F2A72FF80CE3008948E9 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				3462F2A82FF80CE3008948E9 /* KenniWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		3462F2A02FF80CE3008948E9 /* KenniWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KenniWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		3462F2712FF80CE2008948E9 /* kenni.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = kenni.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3462F2802FF80CE3008948E9 /* kenniTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = kenniTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3462F28A2FF80CE3008948E9 /* kenniUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = kenniUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		3462F2A12FF80CE3008948E9 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		3462F2A22FF80CE3008948E9 /* KenniWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = KenniWidgets;
+			sourceTree = "<group>";
+		};
 		3462F2732FF80CE2008948E9 /* kenni */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = kenni;
@@ -48,6 +84,13 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		3462F2A52FF80CE3008948E9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		3462F26E2FF80CE2008948E9 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -77,6 +120,8 @@
 			children = (
 				3462F2732FF80CE2008948E9 /* kenni */,
 				3462F2832FF80CE3008948E9 /* kenniTests */,
+				3462F2A12FF80CE3008948E9 /* Shared */,
+				3462F2A22FF80CE3008948E9 /* KenniWidgets */,
 				3462F28D2FF80CE3008948E9 /* kenniUITests */,
 				3462F2722FF80CE2008948E9 /* Products */,
 			);
@@ -88,6 +133,7 @@
 				3462F2712FF80CE2008948E9 /* kenni.app */,
 				3462F2802FF80CE3008948E9 /* kenniTests.xctest */,
 				3462F28A2FF80CE3008948E9 /* kenniUITests.xctest */,
+				3462F2A02FF80CE3008948E9 /* KenniWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -95,6 +141,29 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		3462F2A32FF80CE3008948E9 /* KenniWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3462F2AB2FF80CE3008948E9 /* Build configuration list for PBXNativeTarget "KenniWidgets" */;
+			buildPhases = (
+				3462F2A42FF80CE3008948E9 /* Sources */,
+				3462F2A52FF80CE3008948E9 /* Frameworks */,
+				3462F2A62FF80CE3008948E9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				3462F2A22FF80CE3008948E9 /* KenniWidgets */,
+				3462F2A12FF80CE3008948E9 /* Shared */,
+			);
+			name = KenniWidgets;
+			packageProductDependencies = (
+			);
+			productName = KenniWidgets;
+			productReference = 3462F2A02FF80CE3008948E9 /* KenniWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		3462F2702FF80CE2008948E9 /* kenni */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 3462F2942FF80CE3008948E9 /* Build configuration list for PBXNativeTarget "kenni" */;
@@ -102,13 +171,16 @@
 				3462F26D2FF80CE2008948E9 /* Sources */,
 				3462F26E2FF80CE2008948E9 /* Frameworks */,
 				3462F26F2FF80CE2008948E9 /* Resources */,
+				3462F2A72FF80CE3008948E9 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				3462F2AA2FF80CE3008948E9 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				3462F2732FF80CE2008948E9 /* kenni */,
+				3462F2A12FF80CE3008948E9 /* Shared */,
 			);
 			name = kenni;
 			packageProductDependencies = (
@@ -173,6 +245,9 @@
 				LastSwiftUpdateCheck = 2650;
 				LastUpgradeCheck = 2650;
 				TargetAttributes = {
+					3462F2A32FF80CE3008948E9 = {
+						CreatedOnToolsVersion = 27.0;
+					};
 					3462F2702FF80CE2008948E9 = {
 						CreatedOnToolsVersion = 26.5;
 					};
@@ -194,6 +269,8 @@
 				Base,
 				de,
 				es,
+				fr,
+				it,
 			);
 			mainGroup = 3462F2682FF80CE2008948E9;
 			minimizedProjectReferenceProxies = 1;
@@ -205,11 +282,19 @@
 				3462F2702FF80CE2008948E9 /* kenni */,
 				3462F27F2FF80CE3008948E9 /* kenniTests */,
 				3462F2892FF80CE3008948E9 /* kenniUITests */,
+				3462F2A32FF80CE3008948E9 /* KenniWidgets */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		3462F2A62FF80CE3008948E9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		3462F26F2FF80CE2008948E9 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -234,6 +319,13 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		3462F2A42FF80CE3008948E9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		3462F26D2FF80CE2008948E9 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -258,6 +350,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		3462F2AA2FF80CE3008948E9 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3462F2A32FF80CE3008948E9 /* KenniWidgets */;
+			targetProxy = 3462F2A92FF80CE3008948E9 /* PBXContainerItemProxy */;
+		};
 		3462F2822FF80CE3008948E9 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 3462F2702FF80CE2008948E9 /* kenni */;
@@ -271,6 +368,64 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		3462F2AC2FF80CE3008948E9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = RKJ58337K2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "KenniWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = KENNI;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = ch.benavo.kenni.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		3462F2AD2FF80CE3008948E9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = RKJ58337K2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "KenniWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = KENNI;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = ch.benavo.kenni.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 		3462F2922FF80CE3008948E9 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -404,6 +559,8 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "KENNI uses the camera to scan contact QR codes.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "KENNI uses Face ID to protect your identity and to confirm that it is really you.";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -414,7 +571,7 @@
 				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphonesimulator*]" = UIStatusBarStyleDefault;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.5;
@@ -453,6 +610,8 @@
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "KENNI uses the camera to scan contact QR codes.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "KENNI uses Face ID to protect your identity and to confirm that it is really you.";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_UIUserInterfaceStyle = Dark;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -463,7 +622,7 @@
 				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphonesimulator*]" = UIStatusBarStyleDefault;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.5;
@@ -493,7 +652,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = RKJ58337K2;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ch.benavo.kenniTests;
@@ -519,7 +678,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = RKJ58337K2;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ch.benavo.kenniTests;
@@ -544,7 +703,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = RKJ58337K2;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ch.benavo.kenniUITests;
@@ -569,7 +728,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = RKJ58337K2;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.5;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ch.benavo.kenniUITests;
@@ -590,6 +749,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		3462F2AB2FF80CE3008948E9 /* Build configuration list for PBXNativeTarget "KenniWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3462F2AC2FF80CE3008948E9 /* Debug */,
+				3462F2AD2FF80CE3008948E9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		3462F26C2FF80CE2008948E9 /* Build configuration list for PBXProject "kenni" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

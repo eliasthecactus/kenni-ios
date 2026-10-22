@@ -3,7 +3,7 @@ import SwiftData
 import CryptoKit
 
 /// Full-screen prompt when someone asks "is it really you?". Answering signs
-/// the reply with the identity key — behind Face ID.
+/// the reply with the identity key — behind Face ID or the KENNI PIN.
 struct IncomingRequestView: View {
     let requestID: String
     @Environment(IdentityStore.self) private var identityStore
@@ -15,11 +15,13 @@ struct IncomingRequestView: View {
         case loading
         case prompt(VerifyRequestEnvelope, Contact?)
         case answered(Bool)
+        case blocked
         case expired
         case failed
     }
 
     @State private var phase: Phase = .loading
+    @State private var isAnswering = false
 
     var body: some View {
         NavigationStack {
@@ -31,6 +33,10 @@ struct IncomingRequestView: View {
                     prompt(envelope: envelope, contact: contact)
                 case .answered(let saidYes):
                     done(saidYes: saidYes)
+                case .blocked:
+                    info(icon: "hand.raised.fill",
+                         title: L("Blocked"),
+                         text: L("Requests from this key won't reach you anymore."))
                 case .expired:
                     info(icon: "clock.badge.xmark",
                          title: L("This request expired"),
@@ -64,7 +70,8 @@ struct IncomingRequestView: View {
                 .frame(width: 84, height: 84)
                 .background(Color.kenniCard, in: Circle())
                 .overlay(Circle().strokeBorder(KenniGradient.brand.opacity(0.7), lineWidth: 2))
-            Text(L("%@ wants to be sure it's really you.", contact.name))
+                .accessibilityHidden(true)
+            Text(L("%@ wants to be sure it's really you.", contact.displayName))
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
             Text(L("Are you in contact with them right now — call, chat or in person?"))
@@ -87,11 +94,13 @@ struct IncomingRequestView: View {
                 }
                 .buttonStyle(KenniSecondaryButtonStyle(foreground: .kenniCoral))
             }
+            .disabled(isAnswering)
         } else {
             // Unknown key: no stored contact to anchor trust — don't engage.
             Image(systemName: "questionmark.circle.dashed")
                 .font(.system(size: 64))
                 .foregroundStyle(Color.kenniAmber)
+                .accessibilityHidden(true)
             Text(L("Request from someone not in your contacts"))
                 .font(.title3.bold())
                 .multilineTextAlignment(.center)
@@ -103,6 +112,10 @@ struct IncomingRequestView: View {
             Spacer()
             Button(L("Ignore")) { dismiss() }
                 .buttonStyle(KenniSecondaryButtonStyle())
+            Button(L("Block this key")) {
+                Task { await block(envelope.from) }
+            }
+            .buttonStyle(KenniSecondaryButtonStyle(foreground: .kenniCoral))
         }
     }
 
@@ -113,7 +126,8 @@ struct IncomingRequestView: View {
                 .font(.system(size: 80, weight: .semibold))
                 .foregroundStyle(saidYes ? AnyShapeStyle(KenniGradient.cool)
                                          : AnyShapeStyle(Color.kenniCoral))
-                .symbolEffect(.bounce, options: .nonRepeating)
+                .bounceOnAppear()
+                .accessibilityHidden(true)
             Text(saidYes ? L("Confirmed — signed by your key")
                          : L("Alarm sent — they've been warned"))
                 .font(.title3.bold())
@@ -130,6 +144,7 @@ struct IncomingRequestView: View {
             Image(systemName: icon)
                 .font(.system(size: 64))
                 .foregroundStyle(Color.kenniAmber)
+                .accessibilityHidden(true)
             Text(title)
                 .font(.title3.bold())
             Text(text)
@@ -148,36 +163,39 @@ struct IncomingRequestView: View {
             return
         }
         do {
-            let status = try await APIClient(identity: identity).status(reqID: requestID)
-            guard status.status != "expired" else {
-                phase = .expired
-                return
-            }
-            guard let envelope = VerifyRequestEnvelope(payloadString: status.requestPayload),
-                  envelope.to == identity.signingKey.publicKey.rawRepresentation,
-                  envelope.isValid(expectedFrom: nil) else {
-                phase = .failed
-                return
-            }
+            let envelope = try await IncomingRequests.load(requestID: requestID, identity: identity)
             let contact = contacts.first { $0.idKey == envelope.from }
             phase = .prompt(envelope, contact)
+        } catch IncomingRequests.Failure.expired {
+            phase = .expired
         } catch {
             phase = .failed
         }
     }
 
     private func answer(_ saidYes: Bool, envelope: VerifyRequestEnvelope) async {
-        guard let identity = identityStore.identity else { return }
-        // Signing "it's me" in your name is exactly what the biometric gate is for.
-        guard await lock.unlockWithDeviceAuth(reason: L("Confirm that it is really you")) else {
+        guard let identity = identityStore.identity, !isAnswering else { return }
+        // Signing "it's me" in your name is exactly what the lock is for.
+        guard await lock.authenticate(reason: L("Confirm that it is really you")) else {
             return
         }
+        isAnswering = true
+        defer { isAnswering = false }
         do {
-            let answer = try VerifyAnswerEnvelope.make(request: envelope, answer: saidYes,
-                                                       identity: identity)
-            try await APIClient(identity: identity).respond(reqID: envelope.reqID,
-                                                            payload: answer.payloadString)
+            try await IncomingRequests.answer(envelope, confirmed: saidYes, identity: identity)
             phase = .answered(saidYes)
+        } catch IncomingRequests.Failure.expired {
+            phase = .expired
+        } catch {
+            phase = .failed
+        }
+    }
+
+    private func block(_ key: Data) async {
+        guard let identity = identityStore.identity else { return }
+        do {
+            try await APIClient(identity: identity).block(key: key)
+            phase = .blocked
         } catch {
             phase = .failed
         }

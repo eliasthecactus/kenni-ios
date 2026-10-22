@@ -46,16 +46,30 @@ struct KenniIdentity {
         signingKey.publicKey.rawRepresentation.base64URLEncodedString()
     }
 
-    /// Human-comparable fingerprint, e.g. "R7KQ-2MXA-9F4T".
+    /// Human-comparable fingerprint, e.g. "R7KQ-2MXA-9F4T-WQ3D-KJ7P" (100 bits).
     var fingerprint: String {
         Self.fingerprint(of: signingKey.publicKey.rawRepresentation)
     }
 
+    /// The short "KENNI ID" a customer reads to a business, e.g. "R7KQ-2MXA-9F4T".
+    /// It is the first three groups of the fingerprint.
+    var kenniID: String { Self.kenniID(of: signingKey.publicKey.rawRepresentation) }
+
     static func fingerprint(of publicKey: Data) -> String {
+        groups(of: publicKey, characters: 20)
+    }
+
+    static func kenniID(of publicKey: Data) -> String {
+        groups(of: publicKey, characters: 12)
+    }
+
+    /// Base32 of SHA-256(key), grouped in fours. Shorter forms are prefixes of
+    /// longer ones, so older 12-character fingerprints still compare.
+    private static func groups(of publicKey: Data, characters: Int) -> String {
         let digest = Data(SHA256.hash(data: publicKey))
-        let encoded = Base32.encode(digest.prefix(8)).prefix(12)
-        return stride(from: 0, to: 12, by: 4)
-            .map { String(Array(encoded)[$0..<($0 + 4)]) }
+        let encoded = Array(Base32.encode(digest.prefix(16)).prefix(characters))
+        return stride(from: 0, to: characters, by: 4)
+            .map { String(encoded[$0..<($0 + 4)]) }
             .joined(separator: "-")
     }
 

@@ -6,6 +6,7 @@ import UIKit
 struct SettingsView: View {
     @Environment(IdentityStore.self) private var identityStore
     @Environment(AppLockManager.self) private var lock
+    @Environment(AppPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
 
     @State private var iCloudBackup = false
@@ -16,6 +17,7 @@ struct SettingsView: View {
     @State private var lockError: String?
     @State private var versionTaps = 0
     @State private var debugUnlocked = false
+    @State private var copiedID = false
 
     private let benavoURL = URL(string: "https://benavo.ch")!
     private let featureRequestURL = URL(string: "mailto:kenni@benavo.ch?subject=KENNI%20feature%20request")!
@@ -24,6 +26,7 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 profileSection
+                simpleModeSection
                 languageSection
                 lockSection
                 backupSection
@@ -76,18 +79,17 @@ struct SettingsView: View {
                 }
             }
 
-            if lockMethod == .pin {
-                Button {
-                    showSetPIN = true
-                } label: {
-                    Label(L("Change PIN"), systemImage: "number")
+            // Changing how KENNI is unlocked needs the current unlock first —
+            // otherwise anyone holding the open app could set their own PIN.
+            Button {
+                Task {
+                    if await lock.authenticate(reason: L("Confirm to change the app lock")) {
+                        showSetPIN = true
+                    }
                 }
-            } else {
-                Button {
-                    showSetPIN = true
-                } label: {
-                    Label(L("Set a KENNI PIN"), systemImage: "number")
-                }
+            } label: {
+                Label(lockMethod == .pin ? L("Change PIN") : L("Set a KENNI PIN"),
+                      systemImage: "number")
             }
 
             if let lockError {
@@ -126,7 +128,7 @@ struct SettingsView: View {
     // MARK: Profile
 
     private var profileSection: some View {
-        Section(L("Your identity")) {
+        Section {
             NavigationLink {
                 EditProfileView()
             } label: {
@@ -134,7 +136,34 @@ struct SettingsView: View {
             }
             LabeledContent(L("Fingerprint"),
                            value: identityStore.identity?.fingerprint ?? "—")
-                .font(.system(.body, design: .monospaced))
+                .font(.system(.footnote, design: .monospaced))
+            if let kenniID = identityStore.identity?.kenniID {
+                Button {
+                    UIPasteboard.general.string = kenniID
+                    copiedID = true
+                } label: {
+                    LabeledContent(L("KENNI ID for businesses"),
+                                   value: copiedID ? L("Copied") : kenniID)
+                        .font(.system(.footnote, design: .monospaced))
+                }
+                .foregroundStyle(.primary)
+            }
+        } header: {
+            Text(L("Your identity"))
+        } footer: {
+            Text(L("Read your KENNI ID to a business so it can confirm on your phone who is contacting you."))
+        }
+    }
+
+    private var simpleModeSection: some View {
+        @Bindable var preferences = preferences
+        return Section {
+            Toggle(isOn: $preferences.simpleMode) {
+                Label(L("Simple mode"), systemImage: "textformat.size.larger")
+            }
+            .tint(.kenniCyan)
+        } footer: {
+            Text(L("Bigger text and just the essentials: your family and contacts, one tap to check. Good for parents and grandparents."))
         }
     }
 
@@ -158,11 +187,16 @@ struct SettingsView: View {
                 }
                 Spacer()
             }
-            Toggle(L("iCloud Keychain backup"), isOn: $iCloudBackup)
+            Toggle(L("iCloud Keychain backup"), isOn: Binding(
+                get: { iCloudBackup },
+                set: { enabled in
+                    Task {
+                        guard await lock.authenticate(reason: L("Confirm to change the backup")) else { return }
+                        iCloudBackup = enabled
+                        identityStore.setICloudBackupForActive(enabled)
+                    }
+                }))
                 .tint(.kenniCyan)
-                .onChange(of: iCloudBackup) { _, enabled in
-                    identityStore.setICloudBackupForActive(enabled)
-                }
         } header: {
             Text(L("Backup & sync"))
         } footer: {
@@ -242,7 +276,11 @@ struct SettingsView: View {
     private var resetSection: some View {
         Section {
             Button(role: .destructive) {
-                showReset = true
+                Task {
+                    if await lock.authenticate(reason: L("Confirm to reset KENNI")) {
+                        showReset = true
+                    }
+                }
             } label: {
                 Label(L("Reset app"), systemImage: "arrow.counterclockwise")
             }
@@ -252,9 +290,8 @@ struct SettingsView: View {
     }
 
     private func reveal() async {
-        if lock.method == .pin {
-            revealedPhrase = identityStore.identity?.mnemonic
-        } else if await lock.unlockWithDeviceAuth(reason: L("Show recovery phrase")) {
+        // Always asks again, whatever the lock method: these words are the identity.
+        if await lock.authenticate(reason: L("Show recovery phrase")) {
             revealedPhrase = identityStore.identity?.mnemonic
         }
     }

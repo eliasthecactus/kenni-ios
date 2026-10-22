@@ -9,7 +9,7 @@ struct BusinessIdentificationView: View {
     private enum Phase: Equatable {
         case enteringPIN
         case verifying
-        case verified(BusinessProfile)
+        case verified(BusinessVerification)
         case failed(String)
     }
 
@@ -25,8 +25,8 @@ struct BusinessIdentificationView: View {
                         Text(L("Checking the business PIN…"))
                             .foregroundStyle(.secondary)
                     }
-                case .verified(let business):
-                    BusinessVerificationResult(business: business) { reset() }
+                case .verified(let verification):
+                    BusinessVerificationResult(verification: verification) { reset() }
                 case .failed(let message):
                     failureView(message)
                 }
@@ -137,13 +137,15 @@ struct BusinessIdentificationView: View {
 }
 
 private struct BusinessVerificationResult: View {
-    let business: BusinessProfile
+    let verification: BusinessVerification
     let verifyAnother: () -> Void
+
+    private var business: BusinessProfile { verification.business }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 22) {
-                logo.padding(.top, 28)
+                BusinessLogo(business: business).padding(.top, 28)
                 VStack(spacing: 8) {
                     Label(L("Verified active business device"),
                           systemImage: "checkmark.seal.fill")
@@ -158,6 +160,13 @@ private struct BusinessVerificationResult: View {
 
                 GradientBorderCard {
                     VStack(alignment: .leading, spacing: 20) {
+                        if let representative = verification.representative {
+                            detailRow(systemImage: "person.crop.circle.badge.checkmark",
+                                      title: L("Representative")) {
+                                Text(representative.displayName)
+                            }
+                            Divider()
+                        }
                         detailRow(systemImage: "mappin.and.ellipse", title: L("Address")) {
                             Text(business.address)
                         }
@@ -171,6 +180,16 @@ private struct BusinessVerificationResult: View {
                     }
                 }
 
+                Label {
+                    Text(L("Only trust this if YOU called %@ on a number you looked up yourself. A scammer can pass on a real PIN they got from the business in a second call.", business.name))
+                        .font(.footnote)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color.kenniAmber)
+                }
+                .padding(14)
+                .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 14))
+
                 Text(L("KENNI checked that this PIN was issued by an enrolled device for this approved business and that the device has not been revoked."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -181,25 +200,6 @@ private struct BusinessVerificationResult: View {
             }
             .padding(24)
         }
-    }
-
-    @ViewBuilder
-    private var logo: some View {
-        AsyncImage(url: business.logoURL) { phase in
-            if case .success(let image) = phase {
-                image.resizable().scaledToFit()
-            } else {
-                Image(systemName: "building.2.fill")
-                    .resizable().scaledToFit().padding(24)
-                    .foregroundStyle(KenniGradient.cool)
-            }
-        }
-        .frame(width: 112, height: 112)
-        .background(Color.kenniCard,
-                    in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .strokeBorder(KenniGradient.cool.opacity(0.6), lineWidth: 1.5))
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     private func detailRow<Content: View>(systemImage: String, title: String,

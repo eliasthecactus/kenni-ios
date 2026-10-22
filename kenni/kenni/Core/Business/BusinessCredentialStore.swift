@@ -6,6 +6,9 @@ import Security
 struct BusinessInstallation: Codable, Equatable {
     enum Status: String, Codable {
         case active
+        /// The business is paused by KENNI; the credential stays and works again
+        /// once it's reactivated.
+        case suspended
         case revoked
     }
 
@@ -15,9 +18,12 @@ struct BusinessInstallation: Codable, Equatable {
     var privateKey: Data?
     var status: Status
     var revokedAt: Date?
+    var agentName: String?
 
+    /// Signs requests while the device isn't revoked (suspended devices still
+    /// need to ask whether they're active again).
     var client: BusinessAPIClient? {
-        guard status == .active, let privateKey,
+        guard status != .revoked, let privateKey,
               let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: privateKey) else {
             return nil
         }
@@ -51,9 +57,25 @@ final class BusinessCredentialStore {
             business: claimed.business,
             privateKey: signingKey.rawRepresentation,
             status: .active,
-            revokedAt: nil)
+            revokedAt: nil,
+            agentName: nil)
         try Self.save(installation)
         self.installation = installation
+        if let agentName = ManagedConfiguration.agentName, !agentName.isEmpty {
+            try? await setAgentName(agentName)
+        }
+    }
+
+    /// The representative's name customers see next to the business.
+    func setAgentName(_ name: String?) async throws {
+        guard let client = installation?.client else { return }
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed?.isEmpty == false ? trimmed : nil
+        try await client.setAgentName(value)
+        guard var current = installation else { return }
+        current.agentName = value
+        try Self.save(current)
+        installation = current
     }
 
     func refreshStatus() async {
@@ -64,6 +86,12 @@ final class BusinessCredentialStore {
             let status = try await client.status()
             guard var current = installation else { return }
             current.business = status.business
+            current.agentName = status.agentName
+            if status.status == "suspended" {
+                current.status = .suspended
+            } else if status.status == "active" {
+                current.status = .active
+            }
             if status.status == "revoked" {
                 current.status = .revoked
                 current.revokedAt = status.revokedAt.map {

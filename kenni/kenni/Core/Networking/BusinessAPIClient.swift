@@ -9,6 +9,32 @@ struct BusinessProfile: Codable, Equatable, Identifiable {
     let websiteURL: URL?
 }
 
+/// Who is acting for the business: the enrolled device and, if set, the person using it.
+struct Representative: Codable, Equatable {
+    let deviceLabel: String
+    let agentName: String?
+
+    var displayName: String {
+        if let agentName, !agentName.isEmpty { return "\(agentName) · \(deviceLabel)" }
+        return deviceLabel
+    }
+}
+
+/// A successful PIN check: the business plus who issued the PIN.
+struct BusinessVerification: Codable, Equatable {
+    let id: UUID
+    let name: String
+    let logoURL: URL?
+    let address: String
+    let websiteURL: URL?
+    let representative: Representative?
+
+    var business: BusinessProfile {
+        BusinessProfile(id: id, name: name, logoURL: logoURL, address: address,
+                        websiteURL: websiteURL)
+    }
+}
+
 struct ClaimedBusinessDevice: Codable {
     let deviceID: UUID
     let deviceLabel: String
@@ -18,14 +44,31 @@ struct ClaimedBusinessDevice: Codable {
 struct BusinessDeviceStatus: Codable {
     let deviceID: UUID
     let deviceLabel: String
+    /// active | suspended | revoked
     let status: String
     let revokedAt: Int?
+    let agentName: String?
     let business: BusinessProfile
 }
 
-struct IssuedBusinessPIN: Codable {
+struct IssuedBusinessPIN: Codable, Equatable {
     let pin: String
     let expiresAt: Int
+}
+
+struct BusinessPINStatus: Codable {
+    /// none | pending | redeemed | expired
+    let status: String
+    let expiresAt: Int?
+    let redeemedAt: Int?
+}
+
+struct OutboundStatus: Codable, Equatable {
+    let id: UUID
+    /// pending | confirmed | rejected | expired
+    let status: String
+    let expiresAt: Int
+    let respondedAt: Int?
 }
 
 struct BusinessEnrollmentLink: Equatable, Identifiable {
@@ -49,7 +92,6 @@ struct BusinessEnrollmentLink: Equatable, Identifiable {
     }
 }
 
-
 struct BusinessAPIClient {
     let deviceID: UUID
     let signingKey: Curve25519.Signing.PrivateKey
@@ -60,8 +102,13 @@ struct BusinessAPIClient {
         let signature: String
     }
 
-    private struct APNSBody: Codable { let apnsToken: String }
+    private struct APNSBody: Codable {
+        let apnsToken: String
+        let apnsEnvironment: String
+    }
     private struct PINBody: Codable { let pin: String }
+    private struct AgentBody: Codable { let agentName: String? }
+    private struct OutboundBody: Codable { let customerID: String }
 
     static func claim(token: String, signingKey: Curve25519.Signing.PrivateKey) async throws -> ClaimedBusinessDevice {
         let publicKey = signingKey.publicKey.rawRepresentation.base64URLEncodedString()
@@ -79,9 +126,15 @@ struct BusinessAPIClient {
     }
 
     func registerAPNSToken(_ token: String) async throws {
-        let body = try JSONEncoder().encode(APNSBody(apnsToken: token))
+        let body = try JSONEncoder().encode(APNSBody(apnsToken: token,
+                                                     apnsEnvironment: APNSEnvironment.current))
         _ = try await signedRequest(
             method: "PUT", path: "/v1/business-devices/apns-token", body: body)
+    }
+
+    func setAgentName(_ name: String?) async throws {
+        let body = try JSONEncoder().encode(AgentBody(agentName: name))
+        _ = try await signedRequest(method: "PUT", path: "/v1/business-devices/agent", body: body)
     }
 
     func issueVerificationPIN() async throws -> IssuedBusinessPIN {
@@ -89,12 +142,27 @@ struct BusinessAPIClient {
             method: "POST", path: "/v1/business-devices/verification-pins"))
     }
 
-    static func verifyBusiness(pin: String) async throws -> BusinessProfile {
+    func currentPINStatus() async throws -> BusinessPINStatus {
+        try Self.decode(try await signedRequest(
+            method: "GET", path: "/v1/business-devices/verification-pins/current"))
+    }
+
+    func sendOutboundVerification(customerID: String) async throws -> OutboundStatus {
+        let body = try JSONEncoder().encode(OutboundBody(customerID: customerID))
+        return try Self.decode(try await signedRequest(
+            method: "POST", path: "/v1/business-devices/outbound-verifications", body: body))
+    }
+
+    func outboundStatus(id: UUID) async throws -> OutboundStatus {
+        try Self.decode(try await signedRequest(
+            method: "GET", path: "/v1/business-devices/outbound-verifications/\(id.uuidString)"))
+    }
+
+    static func verifyBusiness(pin: String) async throws -> BusinessVerification {
         let body = try JSONEncoder().encode(PINBody(pin: pin))
         return try decode(try await unsignedRequest(
             method: "POST", path: "/v1/business-verifications/verify", body: body))
     }
-
 
     private func signedRequest(method: String, path: String,
                                body: Data = Data()) async throws -> Data {
@@ -104,15 +172,13 @@ struct BusinessAPIClient {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let timestamp = String(Int(Date().timeIntervalSince1970))
-        let message = Data("kenni/v1/business-device\n\(method)\n\(path)\n\(timestamp)\n\(String(decoding: body, as: UTF8.self))".utf8)
-        let signature = try signingKey.signature(for: message)
         request.setValue(deviceID.uuidString, forHTTPHeaderField: "X-Kenni-Business-Device")
-        request.setValue(timestamp, forHTTPHeaderField: "X-Kenni-Business-Timestamp")
-        request.setValue(signature.base64URLEncodedString(),
-                         forHTTPHeaderField: "X-Kenni-Business-Signature")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try Self.check(response, data: data)
+        try RequestSigner.sign(&request, context: "business-device", path: path, body: body,
+                               headerPrefix: "X-Kenni-Business") {
+            try signingKey.signature(for: $0)
+        }
+        let (data, response) = try await APIClient.session.data(for: request)
+        try APIClient.check(response, data: data)
         return data
     }
 
@@ -122,16 +188,9 @@ struct BusinessAPIClient {
         request.httpMethod = method
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try check(response, data: data)
+        let (data, response) = try await APIClient.session.data(for: request)
+        try APIClient.check(response, data: data)
         return data
-    }
-
-    private static func check(_ response: URLResponse, data: Data) throws {
-        guard let http = response as? HTTPURLResponse else { throw APIError.badURL }
-        guard (200..<300).contains(http.statusCode) else {
-            throw APIError.http(http.statusCode, String(decoding: data, as: UTF8.self))
-        }
     }
 
     private static func decode<T: Decodable>(_ data: Data) throws -> T {

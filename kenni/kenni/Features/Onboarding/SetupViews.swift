@@ -205,7 +205,7 @@ struct DoneView: View {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 88, weight: .semibold))
                 .foregroundStyle(KenniGradient.primary)
-                .symbolEffect(.bounce, options: .nonRepeating)
+                .bounceOnAppear()
             Text(L("You're set, %@!", model.name))
                 .font(.title.bold())
                 .multilineTextAlignment(.center)

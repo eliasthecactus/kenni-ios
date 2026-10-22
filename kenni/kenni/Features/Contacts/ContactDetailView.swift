@@ -14,6 +14,8 @@ struct ContactDetailView: View {
     @State private var showLiveCheck = false
     @State private var showOfflineCodes = false
     @State private var confirmDelete = false
+    @State private var editingName = false
+    @State private var nicknameDraft = ""
     @State private var photoItem: PhotosPickerItem?
 
     private var history: [VerificationRecord] {
@@ -26,15 +28,25 @@ struct ContactDetailView: View {
         ScrollView {
             VStack(spacing: 20) {
                 header
+                if let previous = contact.previousName { nameChangeNotice(previous) }
                 actions
+                familySection
                 if !history.isEmpty { historySection }
                 deleteButton
             }
             .padding(20)
         }
         .background(Color.kenniBackground)
-        .navigationTitle(contact.name)
+        .navigationTitle(contact.displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(L("Rename")) {
+                    nicknameDraft = contact.displayName
+                    editingName = true
+                }
+            }
+        }
         .sheet(isPresented: $showVerifyInPerson) {
             VerifyInPersonView(contact: contact)
         }
@@ -43,6 +55,13 @@ struct ContactDetailView: View {
         }
         .sheet(isPresented: $showOfflineCodes) {
             OfflineVerifyView(contact: contact)
+        }
+        .alert(L("Name in your contacts"), isPresented: $editingName) {
+            TextField(contact.name, text: $nicknameDraft)
+            Button(L("Save")) { saveNickname() }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("Only you see this name. They call themselves “%@”.", contact.name))
         }
         .confirmationDialog(L("Remove this contact?"), isPresented: $confirmDelete,
                             titleVisibility: .visible) {
@@ -72,6 +91,7 @@ struct ContactDetailView: View {
                         }
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(L("Choose a photo for %@", contact.displayName)))
                 .contextMenu {
                     if contact.avatarData != nil {
                         Button(role: .destructive) {
@@ -90,11 +110,18 @@ struct ContactDetailView: View {
                         }
                     }
                 }
-                Text(contact.name)
+                Text(contact.displayName)
                     .font(.title3.bold())
+                if contact.nickname != nil, contact.nickname != contact.name {
+                    Text(L("Calls themselves “%@”", contact.name))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 TrustBadge(level: contact.trustLevel)
                 if contact.trustLevel != .verified {
-                    Text(L("Only an in-person check marks this contact as Verified."))
+                    Text(contact.method == .link
+                         ? L("Added by link. Only an in-person check marks this contact as Verified.")
+                         : L("Only an in-person check marks this contact as Verified."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -114,6 +141,26 @@ struct ContactDetailView: View {
                 FingerprintBadge(fingerprint: contact.fingerprint)
             }
         }
+    }
+
+    private func nameChangeNotice(_ previous: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "pencil.and.list.clipboard")
+                .foregroundStyle(Color.kenniAmber)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("Their card changed from “%@” to “%@”.", previous, contact.name))
+                    .font(.footnote)
+                Button(L("OK")) {
+                    contact.previousName = nil
+                    try? modelContext.save()
+                }
+                .font(.footnote.weight(.semibold))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 14))
     }
 
     @ViewBuilder private var contactAvatar: some View {
@@ -162,6 +209,30 @@ struct ContactDetailView: View {
         }
     }
 
+    private var familySection: some View {
+        VStack(spacing: 0) {
+            Toggle(isOn: Binding(get: { contact.family },
+                                 set: { contact.family = $0; try? modelContext.save() })) {
+                Label(L("Family"), systemImage: "house.fill")
+            }
+            .padding(14)
+            Divider().padding(.leading, 14)
+            Toggle(isOn: Binding(get: { contact.receivesFailureAlerts ?? false },
+                                 set: { contact.receivesFailureAlerts = $0; try? modelContext.save() })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(L("Tell them when a check fails"), systemImage: "bell.badge.fill")
+                    Text(L("If someone pretends to be one of your contacts, %@ gets a warning too.",
+                           contact.displayName))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(14)
+        }
+        .tint(.kenniCyan)
+        .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 16))
+    }
+
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L("History"))
@@ -170,7 +241,8 @@ struct ContactDetailView: View {
                 HStack {
                     Image(systemName: record.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
                         .foregroundStyle(record.succeeded ? Color.kenniCyan : Color.kenniCoral)
-                    Text(label(for: record.kind))
+                        .accessibilityHidden(true)
+                    Text(label(for: record))
                         .font(.subheadline)
                     Spacer()
                     Text(record.date, style: .date)
@@ -179,17 +251,29 @@ struct ContactDetailView: View {
                 }
                 .padding(12)
                 .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityElement(children: .combine)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func label(for kind: VerificationKind) -> String {
-        switch kind {
-        case .inPerson: L("Verified in person")
-        case .call: L("Live check passed")
-        case .offline: L("Verified with offline codes")
+    private func label(for record: VerificationRecord) -> String {
+        switch (record.kind, record.outcome) {
+        case (.inPerson, .passed): L("Verified in person")
+        case (.inPerson, _): L("In-person check failed")
+        case (.call, .passed): L("Live check passed")
+        case (.call, .denied): L("Live check: they said it wasn't them")
+        case (.call, .timeout): L("Live check: no answer")
+        case (.call, _): L("Live check: invalid answer")
+        case (.offline, .passed): L("Verified with offline codes")
+        case (.offline, _): L("Offline codes didn't match")
         }
+    }
+
+    private func saveNickname() {
+        let trimmed = nicknameDraft.trimmingCharacters(in: .whitespaces)
+        contact.nickname = trimmed.isEmpty || trimmed == contact.name ? nil : trimmed
+        try? modelContext.save()
     }
 
     private var deleteButton: some View {
@@ -247,6 +331,7 @@ private struct ActionRow: View {
                     .font(.title3)
                     .foregroundStyle(tint)
                     .frame(width: 34)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.headline)
@@ -264,6 +349,7 @@ private struct ActionRow: View {
                     Image(systemName: "chevron.right")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
             }
             .padding(14)

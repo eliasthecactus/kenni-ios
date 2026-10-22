@@ -91,8 +91,16 @@ struct IdentityTests {
     @Test func fingerprintFormat() throws {
         let identity = try KenniIdentity(entropy: Data(repeating: 5, count: 16))
         let parts = identity.fingerprint.split(separator: "-")
-        #expect(parts.count == 3)
+        #expect(parts.count == 5)
         #expect(parts.allSatisfy { $0.count == 4 })
+    }
+
+    /// The KENNI ID and the old 12-character fingerprint are prefixes of the new
+    /// one, so people on older app versions still see matching characters.
+    @Test func kenniIDIsFingerprintPrefix() throws {
+        let identity = try KenniIdentity.generate()
+        #expect(identity.fingerprint.hasPrefix(identity.kenniID))
+        #expect(identity.kenniID.count == 14)
     }
 
     @Test func signatureVerifiesWithDerivedPublicKey() throws {
@@ -248,14 +256,34 @@ struct VerifyFlowTests {
     @Test func offlineCodesAreDeterministicAndDistinct() {
         let secret = Data(repeating: 7, count: 32)
         let otherSecret = Data(repeating: 8, count: 32)
-        let code = OfflineCodes.response(secret: secret, challenge: "123456")
+        let bob = Data(repeating: 2, count: 32)
+        let code = OfflineCodes.response(secret: secret, responderKey: bob, challenge: "123456")
         #expect(code.count == 6)
         #expect(code.allSatisfy { $0.isNumber })
-        #expect(code == OfflineCodes.response(secret: secret, challenge: "123456"))
-        #expect(code != OfflineCodes.response(secret: otherSecret, challenge: "123456"))
-        #expect(code != OfflineCodes.response(secret: secret, challenge: "654321"))
-        // The challenge itself is never a valid reply (direction tag).
-        #expect(OfflineCodes.response(secret: secret, challenge: "123456") != "123456")
+        #expect(code == OfflineCodes.response(secret: secret, responderKey: bob, challenge: "123456"))
+        #expect(code != OfflineCodes.response(secret: otherSecret, responderKey: bob, challenge: "123456"))
+        #expect(code != OfflineCodes.response(secret: secret, responderKey: bob, challenge: "654321"))
+    }
+
+    /// An impostor reads Alice's own challenge back to her; her answer must not
+    /// be the reply she expects from Bob.
+    @Test func offlineCodesCannotBeReflected() throws {
+        let alice = try KenniIdentity.generate()
+        let bob = try KenniIdentity.generate()
+        let secret = try Pairwise.secret(myAgreementKey: alice.agreementKey,
+                                         theirAgreementKey: bob.agreementKey.publicKey.rawRepresentation)
+        let aliceKey = alice.signingKey.publicKey.rawRepresentation
+        let bobKey = bob.signingKey.publicKey.rawRepresentation
+        var reflected = 0
+        for _ in 0..<200 {
+            let challenge = OfflineCodes.randomChallenge()
+            let aliceAnswer = OfflineCodes.response(secret: secret, responderKey: aliceKey,
+                                                    challenge: challenge)
+            let expectedFromBob = OfflineCodes.response(secret: secret, responderKey: bobKey,
+                                                        challenge: challenge)
+            if aliceAnswer == expectedFromBob { reflected += 1 }
+        }
+        #expect(reflected == 0)
     }
 
     @Test func randomChallengeFormat() {
@@ -270,8 +298,8 @@ struct VerifyFlowTests {
         let alice = try KenniIdentity.generate()
         let bob = try KenniIdentity.generate()
         let bobKey = bob.signingKey.publicKey.rawRepresentation
-        // Hand-build an envelope with a timestamp well outside the TTL window.
-        let old = Date().timeIntervalSince1970 - (VerifyRequestEnvelope.ttl + 60)
+        // Hand-build an envelope with a timestamp well outside the skew window.
+        let old = Date().timeIntervalSince1970 - (VerifyRequestEnvelope.clockSkew + 60)
         let nonce = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
         let from = alice.signingKey.publicKey.rawRepresentation
         let message = Data("kenni/v1/verify-req".utf8) + Data("stale".utf8) + nonce + from + bobKey
@@ -318,5 +346,69 @@ struct LinkTests {
         let forged = IdentityBundle(v: bundle.v, id: bundle.id, ka: bundle.ka,
                                     name: "Impostor", sig: bundle.sig)
         #expect(IdentityBundle(linkParam: forged.linkParam) == nil)
+    }
+}
+
+struct ContactSafetyTests {
+    @Test func nameClashIgnoresCaseSpacingAndAccents() {
+        let ladina = Contact(idKey: Data(repeating: 1, count: 32), kaKey: Data(), name: "Ladina Frehner")
+        let mum = Contact(idKey: Data(repeating: 2, count: 32), kaKey: Data(), name: "Anna",
+                          nickname: "Mami")
+        let contacts = [ladina, mum]
+        let newKey = Data(repeating: 9, count: 32)
+        #expect(Contact.nameClash("ladina  frehner", in: contacts, excluding: newKey) === ladina)
+        #expect(Contact.nameClash("Mämi", in: contacts, excluding: newKey) === mum)
+        #expect(Contact.nameClash("Marco", in: contacts, excluding: newKey) == nil)
+        // The same key refreshing its own card is not a clash.
+        #expect(Contact.nameClash("Ladina Frehner", in: contacts, excluding: ladina.idKey) == nil)
+    }
+
+    @Test func pairwiseBoxOnlyOpensWithTheSameSecret() throws {
+        let secret = Data(repeating: 4, count: 32)
+        let sealed = try PairwiseBox.seal(Data("hi".utf8), secret: secret, context: "test")
+        #expect(try PairwiseBox.open(sealed, secret: secret, context: "test") == Data("hi".utf8))
+        #expect(throws: (any Error).self) {
+            _ = try PairwiseBox.open(sealed, secret: Data(repeating: 5, count: 32), context: "test")
+        }
+        #expect(throws: (any Error).self) {
+            _ = try PairwiseBox.open(sealed, secret: secret, context: "other")
+        }
+    }
+
+    @Test func historyOutcomeFallsBackForOldRecords() {
+        let record = VerificationRecord(contactIdKey: Data(), kind: .call, outcome: .denied)
+        #expect(!record.succeeded)
+        #expect(record.outcome == .denied)
+        record.outcomeRaw = nil
+        #expect(record.outcome == .failed)
+    }
+}
+
+struct RequestSigningTests {
+    @Test func signsHostNonceAndBody() throws {
+        let identity = try KenniIdentity.generate()
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:8080/v1/devices")!)
+        request.httpMethod = "POST"
+        let body = Data(#"{"a":"b"}"#.utf8)
+        var signed: Data?
+        try RequestSigner.sign(&request, context: "api", path: "/v1/devices", body: body,
+                               headerPrefix: "X-Kenni") { message in
+            signed = message
+            return try identity.signingKey.signature(for: message)
+        }
+        let text = String(decoding: try #require(signed), as: UTF8.self)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        #expect(lines[0] == "kenni/v2/api")
+        #expect(lines[1] == "127.0.0.1:8080")
+        #expect(lines[2] == "POST")
+        #expect(lines[3] == "/v1/devices")
+        #expect(lines[5] == Substring(request.value(forHTTPHeaderField: "X-Kenni-Nonce") ?? ""))
+        #expect(lines[6] == #"{"a":"b"}"#)
+        // Two requests never share a nonce.
+        var second = request
+        try RequestSigner.sign(&second, context: "api", path: "/v1/devices", body: body,
+                               headerPrefix: "X-Kenni") { try identity.signingKey.signature(for: $0) }
+        #expect(second.value(forHTTPHeaderField: "X-Kenni-Nonce")
+                != request.value(forHTTPHeaderField: "X-Kenni-Nonce"))
     }
 }

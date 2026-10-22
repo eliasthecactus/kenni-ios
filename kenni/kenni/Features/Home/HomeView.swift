@@ -15,7 +15,22 @@ struct HomeView: View {
 
     private var filteredContacts: [Contact] {
         guard !search.isEmpty else { return contacts }
-        return contacts.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        return contacts.filter {
+            $0.displayName.localizedCaseInsensitiveContains(search)
+                || $0.name.localizedCaseInsensitiveContains(search)
+        }
+    }
+
+    /// Family first, then verified, then the rest — each alphabetical.
+    private var sections: [(title: String, contacts: [Contact])] {
+        let sorted = filteredContacts.sorted {
+            $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+        }
+        return [
+            (L("Family"), sorted.filter(\.family)),
+            (L("Verified"), sorted.filter { !$0.family && $0.trustLevel == .verified }),
+            (L("Not verified yet"), sorted.filter { !$0.family && $0.trustLevel != .verified }),
+        ].filter { !$0.contacts.isEmpty }
     }
 
     var body: some View {
@@ -38,6 +53,7 @@ struct HomeView: View {
                     } label: {
                         Image(systemName: "qrcode.viewfinder")
                     }
+                    .accessibilityLabel(Text(L("Add contact")))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -45,6 +61,7 @@ struct HomeView: View {
                     } label: {
                         Image(systemName: "gearshape.fill")
                     }
+                    .accessibilityLabel(Text(L("Settings")))
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
@@ -89,6 +106,7 @@ struct HomeView: View {
                         .font(.title2)
                         .foregroundStyle(KenniGradient.brand)
                 }
+                .accessibilityLabel(Text(L("Show my code")))
             }
         }
     }
@@ -107,7 +125,7 @@ struct HomeView: View {
                     Text(L("Verify a business"))
                         .font(.headline)
                         .foregroundStyle(.primary)
-                    Text(L("Confirm an approved representative with a live QR check."))
+                    Text(L("Check a representative's one-time PIN."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
@@ -147,12 +165,19 @@ struct HomeView: View {
             .frame(maxWidth: .infinity)
             .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 20))
         } else {
-            VStack(spacing: 10) {
-                ForEach(filteredContacts, id: \.persistentModelID) { contact in
-                    NavigationLink(value: contact) {
-                        ContactRow(contact: contact)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(sections, id: \.title) { section in
+                    Text(section.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 6)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(section.contacts, id: \.persistentModelID) { contact in
+                        NavigationLink(value: contact) {
+                            ContactRow(contact: contact)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -176,9 +201,10 @@ private struct ContactRow: View {
                     .frame(width: 46, height: 46)
                     .background(Color.kenniBackground, in: Circle())
                     .overlay(Circle().strokeBorder(KenniGradient.cool.opacity(0.5), lineWidth: 1.5))
+                    .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(contact.name)
+                Text(contact.displayName)
                     .font(.headline)
                     .foregroundStyle(.primary)
                 Text(contact.fingerprint)
@@ -190,8 +216,10 @@ private struct ContactRow: View {
             Image(systemName: "chevron.right")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
         .padding(14)
+        .accessibilityElement(children: .combine)
         .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 16))
     }
 }

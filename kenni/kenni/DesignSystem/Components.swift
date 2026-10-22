@@ -99,3 +99,18 @@ struct FingerprintBadge: View {
             .overlay(Capsule().strokeBorder(KenniGradient.cool.opacity(0.7), lineWidth: 1))
     }
 }
+
+/// A one-time bounce when the symbol appears (iOS 17-compatible discrete effect).
+private struct BounceOnAppear: ViewModifier {
+    @State private var trigger = false
+
+    func body(content: Content) -> some View {
+        content
+            .symbolEffect(.bounce, value: trigger)
+            .onAppear { trigger.toggle() }
+    }
+}
+
+extension View {
+    func bounceOnAppear() -> some View { modifier(BounceOnAppear()) }
+}

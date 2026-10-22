@@ -10,6 +10,11 @@ final class IdentityStore {
 
     private(set) var identity: KenniIdentity?
 
+    /// Onboarded, but the Keychain couldn't be read (device still locked, e.g.
+    /// after iOS prewarmed the app). The UI waits and retries instead of
+    /// showing onboarding as if the identity were gone.
+    private(set) var isWaitingForKeychain = false
+
     /// Stored (not computed) so `@Observable` tracks it — views that switch on
     /// onboarding state must re-render the moment it flips, even while `identity`
     /// is still nil (e.g. right after a reset). Persisted to UserDefaults.
@@ -33,10 +38,20 @@ final class IdentityStore {
     func loadFromVault() {
         // Prefer the explicitly active identity; fall back to the most recent.
         let record = activeID.flatMap { SeedVault.identity(id: $0) } ?? SeedVault.allIdentities().first
-        guard let record, let identity = try? KenniIdentity(entropy: record.entropy) else { return }
+        guard let record, let identity = try? KenniIdentity(entropy: record.entropy) else {
+            isWaitingForKeychain = isOnboarded && SeedVault.availability == .locked
+            return
+        }
+        isWaitingForKeychain = false
         self.identity = identity
         activeID = record.id
-        SeedVault.touch(id: record.id)
+    }
+
+    /// Called when the app becomes active: picks the identity up once the
+    /// Keychain is readable.
+    func retryLoadIfNeeded() {
+        guard isOnboarded, identity == nil else { return }
+        loadFromVault()
     }
 
     /// True once the vault holds at least one identity (used to skip migration work).

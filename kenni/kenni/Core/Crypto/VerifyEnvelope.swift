@@ -6,6 +6,9 @@ import CryptoKit
 struct VerifyRequestEnvelope: Codable {
     private static let context = "kenni/v1/verify-req"
     static let ttl: TimeInterval = 90
+    /// Phones' clocks drift; the relay enforces the real 90 s expiry with its own
+    /// clock, so the signed timestamp only needs to be roughly right.
+    static let clockSkew: TimeInterval = 300
 
     let reqID: String
     let nonce: Data   // 32 bytes, single use
@@ -32,7 +35,7 @@ struct VerifyRequestEnvelope: Codable {
     func isValid(expectedFrom: Data?) -> Bool {
         if let expectedFrom, from != expectedFrom { return false }
         guard nonce.count == 32,
-              abs(Date().timeIntervalSince1970 - ts) <= Self.ttl,
+              abs(Date().timeIntervalSince1970 - ts) <= Self.clockSkew,
               let key = try? Curve25519.Signing.PublicKey(rawRepresentation: from) else {
             return false
         }
@@ -122,16 +125,19 @@ struct VerifyAnswerEnvelope: Codable {
 }
 
 /// Spoken 6-digit codes for verification without any internet — powered by the
-/// pairwise secret both phones derived at exchange time.
+/// pairwise secret both phones derive from the exchanged keys.
 enum OfflineCodes {
     static func randomChallenge() -> String {
         String(format: "%06d", Int.random(in: 0...999_999))
     }
 
-    /// Response = first 6 digits of HMAC-SHA256(pairwise secret, context ‖ challenge).
-    /// The direction tag prevents echoing a code back as an answer.
-    static func response(secret: Data, challenge: String) -> String {
-        let message = Data("kenni/v1/offline".utf8) + Data(challenge.utf8) + Data("response".utf8)
+    /// Response = first 6 digits of HMAC-SHA256(pairwise secret, context ‖ responder key ‖ challenge).
+    ///
+    /// Binding the *responder's* public key means my answer to a challenge is
+    /// never the answer the checker expects from you: an impostor can't hand my
+    /// own challenge back to me and replay my reply as theirs.
+    static func response(secret: Data, responderKey: Data, challenge: String) -> String {
+        let message = Data("kenni/v2/offline".utf8) + responderKey + Data(challenge.utf8)
         let mac = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: secret))
         let bytes = Data(mac)
         // RFC 4226-style dynamic truncation → 6 decimal digits.
@@ -141,5 +147,24 @@ enum OfflineCodes {
             | (UInt32(bytes[offset + 2]) << 8)
             | UInt32(bytes[offset + 3])
         return String(format: "%06d", value % 1_000_000)
+    }
+}
+
+/// Small messages only a contact can read: sealed with a key derived from the
+/// pairwise secret. Used for family alerts, so the relay can't see their content.
+enum PairwiseBox {
+    static func seal(_ plaintext: Data, secret: Data, context: String) throws -> String {
+        let box = try ChaChaPoly.seal(plaintext, using: key(secret, context))
+        return box.combined.base64URLEncodedString()
+    }
+
+    static func open(_ sealed: String, secret: Data, context: String) throws -> Data {
+        guard let data = Data(base64URLEncoded: sealed) else { throw BundleError.malformed }
+        return try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: data), using: key(secret, context))
+    }
+
+    private static func key(_ secret: Data, _ context: String) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: secret),
+                               info: Data(context.utf8), outputByteCount: 32)
     }
 }

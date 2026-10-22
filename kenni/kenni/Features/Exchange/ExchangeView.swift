@@ -45,8 +45,10 @@ struct ExchangeView: View {
                 }
             }
             .sheet(item: $scanned) { bundle in
-                ContactPreviewSheet(bundle: bundle) { add(bundle) }
-                    .presentationDetents([.medium])
+                ContactPreview(bundle: bundle, method: .qr,
+                               onAdd: { add(bundle, nickname: $0) },
+                               onCancel: { scanned = nil })
+                    .presentationDetents([.large])
             }
         }
     }
@@ -138,20 +140,11 @@ struct ExchangeView: View {
         return IdentityBundle(linkParam: param)
     }
 
-    private func add(_ bundle: IdentityBundle) {
-        guard let identity = identityStore.identity else { return }
+    private func add(_ bundle: IdentityBundle, nickname: String?) {
         do {
-            if let existing = contacts.first(where: { $0.idKey == bundle.id }) {
-                existing.name = bundle.name
-                existing.kaKey = bundle.ka
-            } else {
-                let secret = try Pairwise.secret(myAgreementKey: identity.agreementKey,
-                                                 theirAgreementKey: bundle.ka)
-                modelContext.insert(Contact(idKey: bundle.id, kaKey: bundle.ka,
-                                            name: bundle.name, pairwiseSecret: secret))
-            }
-            try modelContext.save()
-            justAddedName = bundle.name
+            try ContactSaver.save(bundle, method: .qr, nickname: nickname, contacts: contacts,
+                                  in: modelContext)
+            justAddedName = nickname ?? bundle.name
             scanned = nil
             tab = .myCode // nudge towards the mutual exchange
         } catch {
@@ -163,32 +156,3 @@ struct ExchangeView: View {
 
 // `id` (the Ed25519 key) is unique per person, so it doubles as the Identifiable id.
 extension IdentityBundle: Identifiable {}
-
-private struct ContactPreviewSheet: View {
-    let bundle: IdentityBundle
-    let onAdd: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: "person.crop.circle.badge.plus")
-                .font(.system(size: 52))
-                .foregroundStyle(KenniGradient.cool)
-            Text(bundle.name)
-                .font(.title2.bold())
-            FingerprintBadge(fingerprint: bundle.fingerprint)
-            Text(L("Signature checked. If you're together, compare this fingerprint with their screen."))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Spacer()
-            Button(L("Add contact")) { onAdd() }
-                .buttonStyle(KenniPrimaryButtonStyle())
-            Button(L("Cancel")) { dismiss() }
-                .buttonStyle(KenniSecondaryButtonStyle())
-        }
-        .padding(24)
-        .background(Color.kenniBackground)
-    }
-}

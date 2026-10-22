@@ -114,6 +114,23 @@ enum SeedVault {
 
     // MARK: Keychain plumbing
 
+    /// Whether the Keychain can be read right now. Data-protected items are
+    /// unreadable while the device is locked (e.g. when iOS prewarms the app).
+    enum Availability { case available, locked }
+
+    static var availability: Availability {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecReturnData as String: true,
+        ]
+        var result: AnyObject?
+        return SecItemCopyMatching(query as CFDictionary, &result) == errSecInteractionNotAllowed
+            ? .locked : .available
+    }
+
     private static func loadAllRecords() -> [StoredIdentity] {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -137,20 +154,26 @@ enum SeedVault {
         }
     }
 
+    /// Updates the item in place and only adds it when it doesn't exist yet. The
+    /// seed is never deleted first, so a failed write can't lose the only copy.
     private static func upsert(account: String, data: Data, synchronizable: Bool,
                                accessible: CFString) throws {
-        try delete(account: account, synchronizable: synchronizable)
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+        ]
+        query[kSecAttrSynchronizable as String] = synchronizable
+            ? (kCFBooleanTrue as Any) : (kCFBooleanFalse as Any)
+        let update: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: accessible,
         ]
-        if synchronizable {
-            query[kSecAttrSynchronizable as String] = kCFBooleanTrue as Any
+        var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            query.merge(update) { $1 }
+            status = SecItemAdd(query as CFDictionary, nil)
         }
-        let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else { throw SeedVaultError.keychain(status) }
     }
 
