@@ -100,5 +100,3 @@ struct SimpleHomeView: View {
         .tint(.kenniBlue)
     }
 }
-
-extension Contact: Identifiable {}
