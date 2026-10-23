@@ -5,10 +5,10 @@
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
-			<key>CFBundleURLName</key>
-			<string>ch.benavo.kenni</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>ch.benavo.kenni</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>kenni</string>
