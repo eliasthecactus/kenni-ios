@@ -15,5 +15,13 @@
 			</array>
 		</dict>
 	</array>
+	<key>UIAppFonts</key>
+	<array>
+		<string>AtkinsonHyperlegibleNext-Regular.ttf</string>
+		<string>AtkinsonHyperlegibleNext-SemiBold.ttf</string>
+		<string>AtkinsonHyperlegibleNext-ExtraBold.ttf</string>
+		<string>AtkinsonHyperlegibleMono-Medium.ttf</string>
+		<string>AtkinsonHyperlegibleMono-Bold.ttf</string>
+	</array>
 </dict>
 </plist>

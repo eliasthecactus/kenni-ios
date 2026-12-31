@@ -41,19 +41,22 @@ struct KenniIdentity {
         (try? BIP39.mnemonic(from: entropy)) ?? []
     }
 
+    /// The raw Ed25519 public key. This is who you are to everyone else.
+    var publicKey: Data { signingKey.publicKey.rawRepresentation }
+
     /// Stable public identifier used for API routing (base64url of the Ed25519 public key).
     var idString: String {
-        signingKey.publicKey.rawRepresentation.base64URLEncodedString()
+        publicKey.base64URLEncodedString()
     }
 
     /// Human-comparable fingerprint, e.g. "R7KQ-2MXA-9F4T-WQ3D-KJ7P" (100 bits).
     var fingerprint: String {
-        Self.fingerprint(of: signingKey.publicKey.rawRepresentation)
+        Self.fingerprint(of: publicKey)
     }
 
     /// The short "KENNI ID" a customer reads to a business, e.g. "R7KQ-2MXA-9F4T".
     /// It is the first three groups of the fingerprint.
-    var kenniID: String { Self.kenniID(of: signingKey.publicKey.rawRepresentation) }
+    var kenniID: String { Self.kenniID(of: publicKey) }
 
     static func fingerprint(of publicKey: Data) -> String {
         groups(of: publicKey, characters: 20)

@@ -38,7 +38,7 @@ struct IdentityBundle: Codable, Equatable {
     }
 
     static func make(identity: KenniIdentity, name: String) throws -> IdentityBundle {
-        let id = identity.signingKey.publicKey.rawRepresentation
+        let id = identity.publicKey
         let ka = identity.agreementKey.publicKey.rawRepresentation
         let sig = try identity.signingKey.signature(for: message(id: id, ka: ka, name: name))
         return IdentityBundle(v: 1, id: id, ka: ka, name: name, sig: sig)
@@ -118,20 +118,19 @@ enum Pairwise {
     }
 }
 
-// MARK: - In-person live verification
+// MARK: - Face-to-face check with KENNI 1.0
+//
+// Only used with contacts that still run version 1.0. Newer versions use
+// `MeetSession`, where the reply also says who it is for.
 
 /// A shows this QR; B signs it; A checks the signature against B's *stored* key.
-struct VerifyChallenge: Codable {
+struct VerifyChallenge: Codable, Equatable {
     static let qrPrefix = "KENNIC1:"
 
     let n: Data // 32-byte nonce
 
     static func make() throws -> VerifyChallenge {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
-            throw IdentityError.randomFailure
-        }
-        return VerifyChallenge(n: Data(bytes))
+        VerifyChallenge(n: try SecureRandom.bytes(32))
     }
 
     var qrString: String {
@@ -161,7 +160,7 @@ struct VerifyResponse: Codable {
     let sig: Data
 
     static func make(challenge: VerifyChallenge, identity: KenniIdentity) throws -> VerifyResponse {
-        let id = identity.signingKey.publicKey.rawRepresentation
+        let id = identity.publicKey
         let sig = try identity.signingKey.signature(for: message(nonce: challenge.n, responder: id))
         return VerifyResponse(id: id, n: challenge.n, sig: sig)
     }

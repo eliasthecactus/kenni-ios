@@ -12,9 +12,9 @@ struct DebugInfoView: View {
     var body: some View {
         List {
             Section {
-                field("Fingerprint", identityStore.identity?.fingerprint ?? "—")
+                field("Fingerprint", identityStore.identity?.fingerprint ?? "none")
                 field("Key ID",
-                      identityStore.identity?.idString ?? "—")
+                      identityStore.identity?.idString ?? "none")
             } header: {
                 Text("Identity")
             } footer: {
@@ -70,23 +70,17 @@ struct DebugInfoView: View {
     }
 
     private func reRegister() async {
-        guard let identity = identityStore.identity else {
+        guard identityStore.identity != nil else {
             manualResult = "No identity on this device yet."
             return
         }
-        guard let token = PushDebug.token else {
-            manualResult = "No APNs token yet — grant notification permission first."
+        guard PushDebug.token != nil else {
+            manualResult = "No APNs token yet. Grant notification permission first."
             return
         }
         registering = true
         defer { registering = false }
-        do {
-            try await APIClient(identity: identity).registerDevice(apnsToken: token)
-            PushDebug.setStatus("Registered ✓ (manual)")
-            manualResult = "Registered ✓"
-        } catch {
-            PushDebug.setStatus("Failed: \(error.localizedDescription)")
-            manualResult = "Failed: \(error)"
-        }
+        await RelaySync.shared.registerDevice()
+        manualResult = PushDebug.status
     }
 }

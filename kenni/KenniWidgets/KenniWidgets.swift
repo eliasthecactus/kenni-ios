@@ -14,125 +14,141 @@ struct KenniWidgetsBundle: WidgetBundle {
 struct CheckLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CheckActivityAttributes.self) { context in
-            LockScreenView(attributes: context.attributes, phase: context.state.phase,
-                           isStale: context.isStale)
-                .padding(16)
-                .activityBackgroundTint(Color(red: 0.05, green: 0.04, blue: 0.11))
+            let phase = Phase(context.state.phase, isStale: context.isStale)
+            LockScreenView(attributes: context.attributes, phase: phase)
+                .padding(18)
+                .activityBackgroundTint(phase.color(of: context.attributes).base)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
+            let attributes = context.attributes
             let phase = Phase(context.state.phase, isStale: context.isStale)
+            let color = phase.color(of: attributes)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: phase.icon)
-                        .font(.title2)
-                        .foregroundStyle(phase.color)
+                    ActivitySeal(attributes: attributes, phase: phase, size: 56, color: color.tint(.dark))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if phase == .waiting {
-                        Text(timerInterval: Date.now...context.attributes.deadline, countsDown: true)
-                            .monospacedDigit()
-                            .frame(width: 50)
+                        Countdown(deadline: attributes.deadline)
+                            .font(.kenni(24, .heavy))
+                            .frame(width: 64, height: 56)
                     }
                 }
-                DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(context.attributes.contactName).font(.headline)
-                        Text(phase.title).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                DynamicIslandExpandedRegion(.center) {
+                    WordingView(wording: phase.wording(of: attributes))
                 }
             } compactLeading: {
-                Image(systemName: phase.icon).foregroundStyle(phase.color)
+                ActivitySeal(attributes: attributes, phase: phase, size: 26, color: color.tint(.dark))
             } compactTrailing: {
                 if phase == .waiting {
-                    Text(timerInterval: Date.now...context.attributes.deadline, countsDown: true)
-                        .monospacedDigit()
-                        .frame(width: 40)
+                    Countdown(deadline: attributes.deadline)
+                        .font(.kenni(16, .heavy))
+                        .frame(width: 42)
                 } else {
-                    Text(phase.short).foregroundStyle(phase.color)
+                    Image(systemName: phase.icon).foregroundStyle(color.tint(.dark))
                 }
             } minimal: {
-                Image(systemName: phase.icon).foregroundStyle(phase.color)
+                if phase == .waiting {
+                    ActivitySeal(attributes: attributes, phase: phase, size: 24, color: color.tint(.dark))
+                } else {
+                    Image(systemName: phase.icon).foregroundStyle(color.tint(.dark))
+                }
             }
+            .keylineTint(color.tint(.dark))
         }
     }
 }
 
-private enum Phase: Equatable {
-    case waiting, answered, verified, denied, invalid, expired
+private enum Phase: String {
+    case waiting, answered, verified, answeredYes, denied, invalid, expired
 
     init(_ raw: String, isStale: Bool) {
-        switch raw {
-        case "answered": self = .answered
-        case "verified": self = .verified
-        case "denied": self = .denied
-        case "invalid": self = .invalid
-        case "expired": self = .expired
-        default: self = isStale ? .expired : .waiting
-        }
+        let phase = Phase(rawValue: raw) ?? .waiting
+        self = phase == .waiting && isStale ? .expired : phase
+    }
+
+    var isAlarm: Bool { self == .denied || self == .invalid }
+
+    /// The person's colour, or red when it isn't them.
+    func color(of attributes: CheckActivityAttributes) -> PersonColor {
+        isAlarm ? .danger : .at(attributes.colorIndex)
+    }
+
+    func wording(of attributes: CheckActivityAttributes) -> CheckActivityAttributes.Wording {
+        attributes.wording[rawValue] ?? .init(title: "KENNI", detail: "")
     }
 
     var icon: String {
         switch self {
-        case .waiting: "person.fill.questionmark"
-        case .answered: "envelope.badge.fill"
-        case .verified: "checkmark.seal.fill"
-        case .denied, .invalid: "exclamationmark.octagon.fill"
-        case .expired: "clock.badge.xmark"
+        case .waiting, .answered: "ellipsis"
+        case .verified, .answeredYes: "checkmark"
+        case .denied, .invalid: "exclamationmark.triangle.fill"
+        case .expired: "minus"
         }
     }
+}
 
-    var color: Color {
-        switch self {
-        case .verified: .cyan
-        case .denied, .invalid: Color(red: 0.98, green: 0.36, blue: 0.27)
-        case .answered: .blue
-        default: .orange
-        }
+private struct ActivitySeal: View {
+    let attributes: CheckActivityAttributes
+    let phase: Phase
+    let size: CGFloat
+    let color: Color
+
+    var body: some View {
+        SealView(key: attributes.sealKey, size: size, color: color, line: size < 40 ? 2.2 : 1.3,
+                 condition: phase.isAlarm ? .broken : attributes.isSealComplete ? .whole : .unfinished)
     }
+}
 
-    var title: LocalizedStringKey {
-        switch self {
-        case .waiting: "Waiting for their confirmation…"
-        case .answered: "Answered — open KENNI for the result"
-        case .verified: "Confirmed by their phone"
-        case .denied: "Says it's NOT them — hang up"
-        case .invalid: "Invalid answer — be careful"
-        case .expired: "No answer"
-        }
+private struct Countdown: View {
+    let deadline: Date
+
+    var body: some View {
+        Text(timerInterval: Date.now...max(.now, deadline), countsDown: true)
+            .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
     }
+}
 
-    var short: LocalizedStringKey {
-        switch self {
-        case .verified: "OK"
-        case .denied, .invalid: "STOP"
-        case .answered: "…"
-        default: "–"
+private struct WordingView: View {
+    let wording: CheckActivityAttributes.Wording
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(wording.title).font(.kenni(20, .heavy))
+            Text(wording.detail).font(.kenni(16))
         }
+        .lineLimit(2)
+        .minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct LockScreenView: View {
     let attributes: CheckActivityAttributes
-    let phase: String
-    let isStale: Bool
+    let phase: Phase
 
     var body: some View {
-        let state = Phase(phase, isStale: isStale)
-        HStack(spacing: 14) {
-            Image(systemName: state.icon)
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(state.color)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("KENNI live check").font(.caption).foregroundStyle(.secondary)
-                Text(attributes.contactName).font(.headline)
-                Text(state.title).font(.subheadline)
+        VStack(spacing: 14) {
+            HStack(spacing: 14) {
+                ActivitySeal(attributes: attributes, phase: phase, size: 56,
+                             color: phase.color(of: attributes).line)
+                WordingView(wording: phase.wording(of: attributes))
+                if phase == .waiting {
+                    Countdown(deadline: attributes.deadline)
+                        .font(.kenni(24, .heavy))
+                        .frame(width: 64)
+                } else {
+                    Image(systemName: phase.icon).font(.system(size: 26, weight: .bold))
+                }
             }
-            Spacer()
-            if state == .waiting {
-                Text(timerInterval: Date.now...attributes.deadline, countsDown: true)
-                    .font(.title3.monospacedDigit().bold())
-                    .frame(width: 60)
+            if phase == .waiting {
+                ProgressView(timerInterval: attributes.startedAt...max(attributes.startedAt, attributes.deadline),
+                             countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
+                    .progressViewStyle(.linear)
+                    .tint(.white)
             }
         }
         .foregroundStyle(.white)

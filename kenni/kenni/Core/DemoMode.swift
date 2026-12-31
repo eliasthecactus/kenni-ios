@@ -5,9 +5,9 @@ import SwiftData
 /// Screenshot/e2e support, DEBUG builds only.
 ///
 ///   --demo               seed a deterministic identity, profile and contacts
-///   --screen <name>      render one screen directly: home | contact | business |
-///                        offline | mycode | livecheck | incoming
+///   --screen <name>      render one screen directly, see `DemoScreenHost`
 ///   --request <id>       request id for the incoming screen
+///   --fresh              start as after installing (Simulator only, it erases everything)
 ///
 /// Everything is deterministic: the own identity and all demo contacts derive from
 /// fixed entropy, so external test scripts can sign as "Ladina" and the app will
@@ -23,6 +23,23 @@ enum DemoMode {
 
     static var requestID: String? {
         argumentValue(after: "--request")
+    }
+
+    /// For UI tests. Never on a real phone: this would also erase the identity in
+    /// the developer's own iCloud Keychain.
+    static func eraseIfAsked(container: ModelContainer) {
+        #if targetEnvironment(simulator)
+        guard ProcessInfo.processInfo.arguments.contains("--fresh") else { return }
+        try? SeedVault.wipeAll()
+        if let domain = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: domain)
+        }
+        let context = container.mainContext
+        try? context.delete(model: Contact.self)
+        try? context.delete(model: UserProfile.self)
+        try? context.delete(model: VerificationRecord.self)
+        try? context.save()
+        #endif
     }
 
     private static func argumentValue(after flag: String) -> String? {
@@ -54,28 +71,33 @@ enum DemoMode {
             }
             if try context.fetch(FetchDescriptor<Contact>()).isEmpty,
                identityStore.identity != nil {
-                let demo: [(String, UInt8, TrustLevel, ExchangeMethod)] = [
-                    ("Ladina Frehner", 0x01, .verified, .qr),
-                    ("Marco Keller", 0x02, .exchanged, .qr),
-                    ("Sara Bianchi", 0x03, .exchanged, .link),
+                let demo: [(name: String, seed: UInt8, met: Bool, method: ExchangeMethod)] = [
+                    ("Ladina", 0x01, true, .qr),
+                    ("Marco", 0x02, true, .qr),
+                    ("Sara", 0x03, true, .qr),
+                    ("Beat", 0x04, true, .qr),
+                    ("Nora", 0x05, true, .qr),
+                    ("Tim", 0x06, false, .link),
                 ]
-                for (name, seed, trust, method) in demo {
-                    let identity = try contactIdentity(seed)
+                for (index, person) in demo.enumerated() {
+                    let identity = try contactIdentity(person.seed)
                     let contact = Contact(
-                        idKey: identity.signingKey.publicKey.rawRepresentation,
+                        idKey: identity.publicKey,
                         kaKey: identity.agreementKey.publicKey.rawRepresentation,
-                        name: name,
-                        trustLevel: trust,
-                        method: method,
-                        addedAt: Date().addingTimeInterval(-Double.random(in: 3...40) * 86_400))
-                    if trust == .verified {
+                        name: person.name,
+                        trustLevel: person.met ? .verified : .exchanged,
+                        method: person.method,
+                        addedAt: Date().addingTimeInterval(-Double(40 - index) * 86_400))
+                    contact.colorIndex = index
+                    contact.family = index == 0
+                    if person.met {
                         contact.verifiedAt = Date().addingTimeInterval(-2 * 86_400)
                         context.insert(VerificationRecord(
                             contactIdKey: contact.idKey, kind: .inPerson, outcome: .passed,
                             date: Date().addingTimeInterval(-2 * 86_400)))
                         context.insert(VerificationRecord(
                             contactIdKey: contact.idKey, kind: .call, outcome: .passed,
-                            date: Date().addingTimeInterval(-3_600)))
+                            date: Date().addingTimeInterval(-3_600 * Double(index + 1))))
                     }
                     context.insert(contact)
                 }
@@ -90,40 +112,42 @@ enum DemoMode {
 import SwiftUI
 import CryptoKit
 
-/// Renders one screen directly for screenshots — bypasses navigation.
+/// Renders one screen directly for screenshots, without navigating there.
 struct DemoScreenHost: View {
     let screen: String
     @Query(sort: \Contact.name) private var contacts: [Contact]
+    @State private var tab = MainTab.people
 
     var body: some View {
-        switch screen {
-        case "contact":
-            if let first = contacts.first {
-                NavigationStack { ContactDetailView(contact: first) }
-                    .tint(.kenniBlue)
+        if let met = contacts.first(where: { $0.name == "Ladina" }),
+           let unmet = contacts.first(where: { $0.name == "Tim" }) {
+            switch screen {
+            case "ask": AskView(contact: met) {}
+            case "livecheck": CheckView(contact: met, channel: .phone) {}
+            case "confirmed": ConfirmedView(contact: met, title: L("It's really %@", met.displayName), onDone: {}) {
+                Text(ConversationChannel.phone.confirmation(from: met.displayName, when: RelativeTime.text(from: .now.addingTimeInterval(-4), to: .now)))
+                    .kenniBody(20)
+                Text(L("KENNI confirms the person, not the request. If it's about money or codes, still ask why.")).kenniBody(17)
             }
-        case "offline":
-            if let first = contacts.first {
-                OfflineVerifyView(contact: first)
+            case "alarm": AlarmView(contact: met, title: ConversationChannel.phone.alarmTitle(met.displayName),
+                                    message: ConversationChannel.phone.denial(from: met.displayName),
+                                    firstStep: ConversationChannel.phone.firstStep, onDone: {})
+            case "code": SpokenCodeView(contact: met)
+            case "person": NavigationStack { PersonView(contact: met) }
+            case "unfinished": NavigationStack { PersonView(contact: unmet) }
+            case "meet": MeetView(contact: unmet)
+            case "seal": MainView(tab: .seal)
+            case "companies": MainView(tab: .companies)
+            case "simple": SimpleHomeView()
+            case "settings": SettingsView()
+            case "reset": ResetView()
+            case "onboarding": OnboardingFlow()
+            case "incoming":
+                if let requestID = DemoMode.requestID {
+                    IncomingRequestView(requestID: requestID) {}
+                }
+            default: MainView()
             }
-        case "livecheck":
-            if let first = contacts.first {
-                VerifyCallView(contact: first)
-            }
-        case "mycode":
-            ExchangeView()
-        case "business":
-            BusinessIdentificationView()
-        case "settings":
-            SettingsView()
-        case "reset":
-            ResetView()
-        case "incoming":
-            if let requestID = DemoMode.requestID {
-                IncomingRequestView(requestID: requestID)
-            }
-        default:
-            HomeView()
         }
     }
 }

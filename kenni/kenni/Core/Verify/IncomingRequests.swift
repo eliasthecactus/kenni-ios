@@ -6,6 +6,8 @@ import CryptoKit
 enum IncomingRequests {
     enum Failure: Error {
         case expired
+        /// Already answered, for example on your other phone.
+        case answered
         case invalid
     }
 
@@ -14,9 +16,10 @@ enum IncomingRequests {
     static func load(requestID: String, identity: KenniIdentity) async throws -> VerifyRequestEnvelope {
         let status = try await APIClient(identity: identity).status(reqID: requestID)
         guard status.status != "expired" else { throw Failure.expired }
+        guard status.status != "answered" else { throw Failure.answered }
         guard let envelope = VerifyRequestEnvelope(payloadString: status.requestPayload),
               envelope.reqID == requestID,
-              envelope.to == identity.signingKey.publicKey.rawRepresentation,
+              envelope.to == identity.publicKey,
               envelope.isValid(expectedFrom: nil) else {
             throw Failure.invalid
         }
@@ -31,7 +34,9 @@ enum IncomingRequests {
             try await APIClient(identity: identity).respond(reqID: envelope.reqID,
                                                             payload: answer.payloadString)
         } catch APIError.http(410, _) {
-            throw Failure.expired
+            // Too late, or another phone was faster. The relay says 410 for both.
+            let status = try? await APIClient(identity: identity).status(reqID: envelope.reqID)
+            throw status?.status == "answered" ? Failure.answered : Failure.expired
         }
     }
 }
@@ -49,24 +54,51 @@ enum FamilyAlerts {
         let at: Double
     }
 
+    /// Sent when someone taps "I'm unsure, ask … to help". Not the result of a
+    /// check, so it isn't a `VerificationOutcome`.
+    static let helpOutcome = "help"
+
     /// Outcomes worth waking someone up for. Timeouts happen too often to alarm anyone.
     static func shouldAlert(_ outcome: VerificationOutcome) -> Bool {
         outcome == .denied || outcome == .invalid || outcome == .failed
     }
 
+    /// Returns how many of them were reached.
+    @discardableResult
     static func send(about subject: Contact, outcome: VerificationOutcome,
-                     helpers: [Contact], identity: KenniIdentity) async {
-        guard shouldAlert(outcome) else { return }
-        let message = Message(subject: subject.displayName, outcome: outcome.rawValue,
-                              at: Date().timeIntervalSince1970)
-        guard let plaintext = try? JSONEncoder().encode(message) else { return }
+                     to helpers: [Contact], identity: KenniIdentity) async -> Int {
+        guard shouldAlert(outcome) else { return 0 }
+        return await send(Message(subject: subject.displayName, outcome: outcome.rawValue,
+                           at: Date().timeIntervalSince1970),
+                   to: helpers.filter { $0.idKey != subject.idKey }, identity: identity)
+    }
+
+    /// "I'm not sure about someone, please call me." `subject` is what KENNI 1.0
+    /// shows as the name of the failed check. True when it reached someone.
+    @discardableResult
+    static func askForHelp(from helper: Contact, identity: KenniIdentity) async -> Bool {
+        await send(Message(subject: L("someone unknown"), outcome: helpOutcome,
+                           at: Date().timeIntervalSince1970),
+                   to: [helper], identity: identity) > 0
+    }
+
+    @discardableResult
+    private static func send(_ message: Message, to recipients: [Contact],
+                             identity: KenniIdentity) async -> Int {
+        guard let plaintext = try? JSONEncoder().encode(message) else { return 0 }
         let api = APIClient(identity: identity)
-        for helper in helpers where helper.idKey != subject.idKey {
-            guard let secret = try? helper.pairwiseSecret(with: identity),
+        var reached = 0
+        for recipient in recipients {
+            guard let secret = try? recipient.pairwiseSecret(with: identity),
                   let sealed = try? PairwiseBox.seal(plaintext, secret: secret, context: context)
             else { continue }
-            try? await api.sendFamilyAlert(id: UUID(), to: helper.idKey, payload: sealed)
+            let token = ContactToken.token(secret: secret, recipient: recipient.idKey)
+            if (try? await api.sendFamilyAlert(id: UUID(), to: recipient.idKey, payload: sealed,
+                                               contactToken: token)) != nil {
+                reached += 1
+            }
         }
+        return reached
     }
 
     /// Opens an alert from a known contact; nil when it can't be read.

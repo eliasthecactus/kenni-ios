@@ -20,7 +20,7 @@ final class AppLockManager {
         case pin        // custom KENNI PIN
     }
 
-    /// A pending PIN prompt, shown by `PINPromptHost` on top of everything.
+    /// A pending PIN prompt, shown by `PINPromptWindow` on top of everything.
     struct PINPrompt: Identifiable {
         let id = UUID()
         let reason: String
@@ -36,13 +36,13 @@ final class AppLockManager {
     var isLocked = true
     private(set) var lastAuthError: String?
     private(set) var pinPrompt: PINPrompt?
+    /// The system's Face ID sheet is up. It makes the app inactive for a moment,
+    /// which must not look like leaving it.
+    private(set) var isAskingSystem = false
 
     var method: Method? {
         get { UserDefaults.standard.string(forKey: Self.methodKey).flatMap(Method.init) }
-        set {
-            UserDefaults.standard.set(newValue?.rawValue, forKey: Self.methodKey)
-            NotificationCenter.default.post(name: .kenniLockMethodChanged, object: nil)
-        }
+        set { UserDefaults.standard.set(newValue?.rawValue, forKey: Self.methodKey) }
     }
 
     /// True when the device offers biometrics or a passcode.
@@ -60,6 +60,9 @@ final class AppLockManager {
     /// on success.
     func authenticate(reason: String) async -> Bool {
         if method == .pin {
+            // One prompt at a time: a second one would replace the first, and
+            // whoever waits for that would never get an answer.
+            guard pinPrompt == nil else { return false }
             return await withCheckedContinuation { continuation in
                 pinPrompt = PINPrompt(reason: reason) { [weak self] ok in
                     self?.pinPrompt = nil
@@ -72,6 +75,8 @@ final class AppLockManager {
 
     func unlockWithDeviceAuth(reason: String) async -> Bool {
         let context = LAContext()
+        isAskingSystem = true
+        defer { isAskingSystem = false }
         do {
             let ok = try await context.evaluatePolicy(.deviceOwnerAuthentication,
                                                       localizedReason: reason)
@@ -83,7 +88,7 @@ final class AppLockManager {
         }
     }
 
-    /// Resolves the current PIN prompt (called by `PINPromptHost`).
+    /// Resolves the current PIN prompt (called by `PINPromptWindow`).
     func finishPINPrompt(with pin: String?) -> PINResult {
         guard let prompt = pinPrompt else { return .failed }
         guard let pin else {
@@ -240,10 +245,6 @@ final class AppLockManager {
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
         return result as? Data
     }
-}
-
-extension Notification.Name {
-    static let kenniLockMethodChanged = Notification.Name("kenni.lockMethodChanged")
 }
 
 /// Device-owner check for flows outside the app lock (e.g. restoring an identity

@@ -46,6 +46,12 @@ never leave the device. This document is the short version; the crypto lives in
   server only say "answered", the verdict is computed in the app.
 - Online verification uses single-use nonces; the relay enforces the 90 s expiry
   with its own clock.
+- Questions and answers are signed together with both keys and the kind of contact
+  (phone, message, video), so an answer can't be reused for another conversation.
+  KENNI 1.x answers without this are accepted until a contact has used the new format
+  once; after that the old format counts as a failed check.
+- In person, both phones scan each other and sign the other's nonce and key. A
+  photographed or forwarded QR code proves nothing and doesn't complete a seal.
 - Offline codes are `HMAC(pairwise secret, context ‖ responder key ‖ challenge)`.
   Binding the responder's key means a challenge read back to its owner never
   produces the reply expected from the other person, so codes can't be reflected.
@@ -60,6 +66,12 @@ never leave the device. This document is the short version; the crypto lives in
 - To the API: your public key, an APNs token (and its environment), signed
   requests (host-bound, single-use nonce), and opaque **signed** envelopes.
   Never names, photos, contacts, or private keys.
+- Contact tokens: hashes of a value only you and one contact can derive. The relay uses
+  them to turn away questions and alerts from strangers. It can't tell whom a token belongs
+  to; the list is padded to a power of two (at least 16), so it learns only roughly how
+  many contacts you have.
+- The optional contact backup: encrypted on the phone with a key derived from the seed. The
+  relay sees its size and when it changed, not what is in it.
 - Profile data (name, photo) is shared only peer-to-peer during key exchange.
 - "Erase everything" also asks the relay to delete all it holds for your keys.
 

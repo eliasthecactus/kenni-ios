@@ -1,60 +1,34 @@
 import SwiftUI
 import SwiftData
 
-/// Edit the user's own name after onboarding. Changes are local — the new name
-/// reaches a contact only the next time you share your code with them.
+/// Edit the user's own name after onboarding. Changes are local: the new name
+/// reaches a contact only the next time they scan your seal.
 struct EditProfileView: View {
     @Environment(IdentityStore.self) private var identityStore
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query private var profiles: [UserProfile]
-
     @State private var name = ""
-    @State private var loaded = false
 
-    private var profile: UserProfile? { profiles.first }
+    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                TextField(L("Your name"), text: $name)
-                    .font(.title3)
-                    .multilineTextAlignment(.center)
-                    .padding(14)
-                    .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 12))
-                    .textContentType(.name)
-
-                Label {
-                    Text(L("People you already exchanged keys with keep your old name until you share your code with them again."))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } icon: {
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(Color.kenniBlue)
-                }
-                .padding(14)
-                .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 12))
-
+        FillingScroll {
+            VStack(alignment: .leading, spacing: 16) {
+                NameField(name: $name)
+                Text(L("People who already have your seal keep seeing your old name until they scan it again.")).kenniNote()
+                Spacer(minLength: 16)
                 Button(L("Save")) { save() }
-                    .buttonStyle(KenniPrimaryButtonStyle(
-                        isEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty))
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .buttonStyle(.kenniPrimary)
+                    .disabled(trimmed.isEmpty)
             }
-            .padding(24)
         }
-        .background(Color.kenniBackground)
-        .navigationTitle(L("Your name"))
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            guard !loaded else { return }
-            name = profile?.name ?? ""
-            loaded = true
-        }
+        .kenniPage(L("Your name"))
+        .onAppear { name = profiles.first?.name ?? "" }
     }
 
     private func save() {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        if let profile {
+        if let profile = profiles.first {
             profile.name = trimmed
         } else {
             modelContext.insert(UserProfile(name: trimmed))

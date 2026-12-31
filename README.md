@@ -11,7 +11,8 @@ spoken challenge codes.
 - **Targets:** `kenni` (app), `KenniWidgets` (Live Activity for running live checks), tests.
 - **Languages:** English, German, French, Italian, Spanish.
 - **Project:** `kenni/kenni.xcodeproj`
-- **Plan:** see [`../PLAN.md`](../PLAN.md) (architecture §7, crypto §2–4, App Store §8)
+- **Server:** app 2.0 needs the `kenni-api` version with `/v1/backup` and contact tokens.
+  Deploy the server first; it keeps working with app 1.x.
 
 ## Related
 
@@ -24,12 +25,16 @@ Security notes: [`SECURITY.md`](SECURITY.md).
 
 ## Features
 
+- **Seals:** every key draws its own guilloche pattern. A contact added by link only has
+  the rim; the seal is completed when both phones scan each other in person.
 - **Contacts:** exchange signed identity cards by QR or link; warnings when a new key
   arrives under a name you already have; your own nickname per contact.
-- **Live check:** a signed "is it really you?" to the contact's phone, answered in the
-  app or straight from the notification. While waiting, a Live Activity shows the
-  countdown on the lock screen and in the Dynamic Island.
-- **Offline codes** and **in-person QR checks** without any network.
+- **Live check:** a signed "is it really you?" to the contact's phone, for a phone call, a
+  message or a video call. The answer only counts for that kind of conversation. While
+  waiting, a Live Activity shows the countdown on the lock screen and in the Dynamic Island.
+- **Spoken codes** and **in-person checks** without any network.
+- **Contact backup** (optional): encrypted with your own key and stored on the relay. The
+  12 words bring back the seal and the people.
 - **Scam alert:** a denied or invalid answer opens a full-screen "hang up now" warning.
 - **Family:** mark family contacts, let chosen contacts get an (end-to-end encrypted)
   alert when one of your checks fails, and **simple mode** — bigger text, one tap per
@@ -46,6 +51,21 @@ Push these keys as the app's managed configuration and the device enrolls itself
 |---|---|
 | `kenniBusinessEnrollment` | The `kenni://business/enroll?token=…` link from the admin portal |
 | `kenniAgentName` | Optional: the representative name shown to customers |
+
+## Tests
+
+```sh
+xcodebuild test -project kenni/kenni.xcodeproj -scheme kenni \
+  -destination 'platform=iOS Simulator,name=iPhone 17'
+```
+
+`kenniTests` covers the crypto, the seals and the translations (every text in all five
+languages). `kenniUITests` walks through setup, lock and navigation; it erases the app in
+the Simulator first. The backup test needs a running relay and is skipped without one:
+prefix the command with `TEST_RUNNER_KENNI_API=http://127.0.0.1:8080`.
+
+Debug builds can open any screen with sample people: `--demo --screen <name>`, see
+[`DemoMode.swift`](kenni/kenni/Core/DemoMode.swift).
 
 ## Releases
 

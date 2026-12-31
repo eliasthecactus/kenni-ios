@@ -35,6 +35,14 @@ final class Contact {
     var isFamily: Bool?
     /// Tell this person when one of your checks fails (family helper).
     var receivesFailureAlerts: Bool?
+    /// Which of the person colours this phone gave them (see `PersonColor`).
+    /// Picked here, never by them, so an impostor can't choose a familiar one.
+    var colorIndex: Int?
+    /// They have used the version 2 formats, so version 1 isn't accepted from
+    /// them any more. Never goes back.
+    var usesNewFormat: Bool?
+    /// The number *you* saved for them, for "Call the real …".
+    var phoneNumber: String?
 
     init(idKey: Data, kaKey: Data, name: String,
          trustLevel: TrustLevel = .exchanged, method: ExchangeMethod = .qr,
@@ -66,6 +74,10 @@ final class Contact {
         set { isFamily = newValue }
     }
 
+    var knowsNewFormat: Bool { usesNewFormat ?? false }
+
+    var isHelper: Bool { receivesFailureAlerts ?? false }
+
     var fingerprint: String { KenniIdentity.fingerprint(of: idKey) }
 
     var initials: String {
@@ -86,6 +98,11 @@ final class Contact {
             contact.idKey != key
                 && (normalized(contact.name) == wanted || normalized(contact.displayName) == wanted)
         }
+    }
+
+    static func sameName(_ a: String, _ b: String) -> Bool {
+        let wanted = normalized(a)
+        return !wanted.isEmpty && wanted == normalized(b)
     }
 
     private static func normalized(_ name: String) -> String {

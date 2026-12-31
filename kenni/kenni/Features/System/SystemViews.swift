@@ -9,32 +9,27 @@ struct StoreErrorView: View {
     @State private var didReset = false
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: "externaldrive.badge.exclamationmark")
-                .font(.system(size: 56, weight: .semibold))
-                .foregroundStyle(Color.kenniAmber)
-                .accessibilityHidden(true)
-            Text(L("KENNI couldn't open its data"))
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-            Text(didReset
-                 ? L("Local data was cleared. Close KENNI completely and open it again.")
-                 : L("Your identity is safe in the Keychain. Try restarting KENNI. If this keeps happening, clear the local data: contacts and history on this phone are removed, your identity stays."))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Spacer()
-            if !didReset {
-                Button(L("Clear local data")) { confirmReset = true }
-                    .buttonStyle(KenniSecondaryButtonStyle(foreground: .kenniCoral))
+        FillingScroll {
+            VStack(alignment: .leading, spacing: 14) {
+                KenniMark(size: 48).padding(.vertical, 24)
+                Text(L("KENNI couldn't open its data")).kenniHeading(40)
+                Text(didReset
+                     ? L("Local data was cleared. Close KENNI completely and open it again.")
+                     : L("Your identity is safe in the Keychain. Try restarting KENNI. If this keeps happening, clear the local data: contacts and history on this phone are removed, your identity stays."))
+                    .kenniNote(19)
+                Text(details)
+                    .font(.kenniMono(13, bold: false))
+                    .foregroundStyle(Color.kenniSecondary)
+                    .lineLimit(3)
+                Spacer(minLength: 20)
+                if !didReset {
+                    Button(L("Clear local data")) { confirmReset = true }
+                        .buttonStyle(.kenniDanger)
+                }
             }
-            Text(details)
-                .font(.caption2.monospaced())
-                .foregroundStyle(.tertiary)
-                .lineLimit(3)
         }
-        .padding(24)
-        .background(Color.kenniBackground)
+        .background(Color.kenniGround.ignoresSafeArea())
+        .foregroundStyle(Color.kenniInk)
         .confirmationDialog(L("Remove contacts and history from this phone?"), isPresented: $confirmReset,
                             titleVisibility: .visible) {
             Button(L("Clear local data"), role: .destructive) {
@@ -61,23 +56,17 @@ struct WaitingForKeychainView: View {
     @Environment(IdentityStore.self) private var identityStore
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: "lock.iphone")
-                .font(.system(size: 56, weight: .semibold))
-                .foregroundStyle(KenniGradient.primary)
-                .accessibilityHidden(true)
-            Text(L("Unlock your iPhone to continue"))
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-            Text(L("Your identity is protected until the phone is unlocked."))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Spacer()
-            Button(L("Try again")) { identityStore.retryLoadIfNeeded() }
-                .buttonStyle(KenniPrimaryButtonStyle())
+        FillingScroll {
+            VStack(alignment: .leading, spacing: 14) {
+                KenniMark(size: 48).padding(.vertical, 24)
+                Text(L("Unlock your iPhone to continue")).kenniHeading(40)
+                Text(L("Your identity is protected until the phone is unlocked.")).kenniNote(19)
+                Spacer(minLength: 20)
+                Button(L("Try again")) { identityStore.retryLoadIfNeeded() }
+                    .buttonStyle(.kenniPrimary)
+            }
         }
-        .padding(24)
-        .background(Color.kenniBackground)
+        .background(Color.kenniGround.ignoresSafeArea())
+        .foregroundStyle(Color.kenniInk)
     }
 }

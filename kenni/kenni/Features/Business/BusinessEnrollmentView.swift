@@ -1,131 +1,78 @@
 import SwiftUI
 import UIKit
 
+/// Turns this phone into a company device, with a one-time link or QR code from
+/// a KENNI administrator.
 struct BusinessEnrollmentView: View {
+    let onClose: () -> Void
     @Environment(BusinessCredentialStore.self) private var businessStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var linkText: String
-    @State private var isScanning = false
+    @State private var pendingToken: String?
     @State private var isEnrolling = false
     @State private var errorMessage: String?
 
-    init(link: BusinessEnrollmentLink? = nil) {
-        _linkText = State(initialValue: link.map {
-            "kenni://business/enroll?token=\($0.token)"
-        } ?? "")
+    init(token: String? = nil, onClose: @escaping () -> Void) {
+        _pendingToken = State(initialValue: token)
+        self.onClose = onClose
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if isScanning {
-                    ScannerView(prompt: L("Scan the enrollment QR from your administrator.")) {
-                        scanned($0)
-                    }
+        FillingScroll {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    CircleButton(icon: "xmark", label: L("Cancel"), action: onClose)
+                        .disabled(isEnrolling)
+                    Spacer()
+                }
+                Text(L("Set up a company phone")).kenniHeading(40)
+                Text(L("Scan the one-time code from your KENNI administrator. This phone then gets its own key, which can be switched off at any time."))
+                    .kenniNote(18)
+                if isEnrolling {
+                    ProgressView().tint(.kenniInk).frame(maxWidth: .infinity).padding(.vertical, 80)
                 } else {
-                    enrollmentForm
+                    ScannerView { scanned($0) }
                 }
-            }
-            .background(Color.kenniBackground)
-            .navigationTitle(L("Business setup"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("Cancel")) { dismiss() }
-                }
-            }
-        }
-        .tint(.kenniBlue)
-        .task {
-            if !linkText.isEmpty { await enroll() }
-        }
-    }
-
-    private var enrollmentForm: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                OnboardingHeader(
-                    systemImage: "building.2.crop.circle",
-                    title: L("Set up a business device"),
-                    subtitle: L("Scan the one-time QR created by your KENNI administrator. This device will receive its own revocable business credential."),
-                    gradient: KenniGradient.cool)
-                    .padding(.top, 24)
-
-                Button {
-                    isScanning = true
-                } label: {
-                    Label(L("Scan enrollment QR"), systemImage: "qrcode.viewfinder")
-                }
-                .buttonStyle(KenniPrimaryButtonStyle())
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(L("Or paste the enrollment link"))
-                        .font(.headline)
-                    TextEditor(text: $linkText)
-                        .font(.system(.footnote, design: .monospaced))
-                        .frame(minHeight: 100)
-                        .padding(10)
-                        .scrollContentBackground(.hidden)
-                        .background(Color.kenniCard,
-                                    in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14)
-                            .strokeBorder(Color.white.opacity(0.12)))
-                }
-
                 if let errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(Color.kenniAmber)
-                        .multilineTextAlignment(.center)
+                    Text(errorMessage)
+                        .font(.kenni(17, .semibold))
+                        .foregroundStyle(Color.kenniDanger)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-
-                Button {
-                    Task { await enroll() }
-                } label: {
-                    if isEnrolling { ProgressView().tint(.kenniInk) }
-                    else { Text(L("Enroll this device")) }
-                }
-                .buttonStyle(KenniPrimaryButtonStyle(
-                    isEnabled: !linkText.isEmpty && !isEnrolling))
-                .disabled(linkText.isEmpty || isEnrolling)
-
-                Text(L("Enrollment links work once and expire after seven days."))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                Text(L("The link works once and expires after seven days.")).kenniNote()
+                Spacer(minLength: 0)
             }
-            .padding(24)
+        }
+        .background(Color.kenniGround.ignoresSafeArea())
+        .foregroundStyle(Color.kenniInk)
+        .task {
+            guard let token = pendingToken else { return }
+            pendingToken = nil
+            if let link = BusinessEnrollmentLink(text: "kenni://business/enroll?token=\(token)") {
+                await enroll(link)
+            }
         }
     }
 
     private func scanned(_ value: String) {
-        guard BusinessEnrollmentLink(text: value) != nil else {
-            isScanning = false
-            errorMessage = L("That is not a valid KENNI business enrollment QR.")
+        guard !isEnrolling else { return }
+        guard let link = BusinessEnrollmentLink(text: value) else {
+            errorMessage = L("That isn't a code for setting up a company phone.")
             return
         }
-        linkText = value
-        isScanning = false
-        Task { await enroll() }
+        Task { await enroll(link) }
     }
 
-    @MainActor
-    private func enroll() async {
+    private func enroll(_ link: BusinessEnrollmentLink) async {
         guard !isEnrolling else { return }
-        guard let link = BusinessEnrollmentLink(text: linkText) else {
-            errorMessage = L("That is not a valid KENNI business enrollment link.")
-            return
-        }
         isEnrolling = true
         errorMessage = nil
         defer { isEnrolling = false }
         do {
             try await businessStore.enroll(link: link)
-            dismiss()
+            onClose()
         } catch APIError.http(409, _), APIError.http(410, _) {
-            errorMessage = L("This enrollment link has expired or was already used.")
+            errorMessage = L("This link has expired or was already used.")
         } catch {
-            errorMessage = L("Enrollment failed. Check your connection and try again.")
+            errorMessage = L("That didn't work. Check your connection and try again.")
         }
     }
 }

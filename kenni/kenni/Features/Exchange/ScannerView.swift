@@ -3,113 +3,92 @@ import UIKit
 import VisionKit
 import Vision
 
-/// Camera QR scanner backed by VisionKit. Falls back to a paste field where the
-/// camera isn't available (e.g. simulator) — KENNI codes are just text.
+/// The camera, reading QR codes until the screen around it is done. Falls back
+/// to a text field where there is no camera: KENNI codes are just text.
 struct ScannerView: View {
-    let prompt: String
     let onCode: (String) -> Void
 
-    @State private var manualCode = ""
-    @State private var showManual = false
+    @State private var typedCode = ""
+    @State private var isTyping = false
 
-    private var scannerAvailable: Bool {
+    private var hasCamera: Bool {
         DataScannerViewController.isSupported && DataScannerViewController.isAvailable
     }
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text(prompt)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            // Camera when we have one and the user hasn't switched to typing;
-            // otherwise the paste field. On camera devices both are reachable so
-            // codes shared over the phone or as a link can still be entered.
-            if scannerAvailable && !showManual {
-                DataScannerRepresentable(onCode: onCode)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(KenniGradient.cool.opacity(0.7), lineWidth: 2))
-                    .frame(maxHeight: 340)
-                Button(L("Enter a code or link instead")) { showManual = true }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.kenniCyan)
+        VStack(spacing: 14) {
+            if hasCamera && !isTyping {
+                CameraScanner(onCode: onCode)
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .aspectRatio(1, contentMode: .fit)
+                    .accessibilityLabel(Text(L("Camera")))
+                Button(L("Paste a link or code instead")) { isTyping = true }
+                    .buttonStyle(.kenniText)
             } else {
-                manualEntry
-                if scannerAvailable {
-                    Button(L("Scan with the camera instead")) { showManual = false }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Color.kenniCyan)
+                typing
+                if hasCamera {
+                    Button(L("Use the camera instead")) { isTyping = false }
+                        .buttonStyle(.kenniText)
                 }
             }
         }
     }
 
-    private var manualEntry: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "keyboard")
-                .font(.system(size: 36))
-                .foregroundStyle(.secondary)
-            Text(scannerAvailable
-                 ? L("Paste the code from \"Copy my code\" or the link from \"Share my link\" on their My code screen.")
-                 : L("No camera here. Ask them to tap \"Copy my code\" or \"Share my link\" on their My code screen, then paste it here."))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            TextField(L("KENNI code or link"), text: $manualCode, axis: .vertical)
-                .font(.system(.footnote, design: .monospaced))
-                .lineLimit(3)
-                .padding(10)
-                .background(Color.kenniBackground.opacity(0.6),
-                            in: RoundedRectangle(cornerRadius: 10))
+    private var typing: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            TextField(L("KENNI link or code"), text: $typedCode, axis: .vertical)
+                .font(.kenniMono(16, bold: false))
+                .lineLimit(3...6)
+                .padding(16)
+                .background(Color.kenniFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-            Button(L("Use code")) {
-                onCode(manualCode.trimmingCharacters(in: .whitespacesAndNewlines))
+            Button(L("Use this")) {
+                onCode(typedCode.trimmingCharacters(in: .whitespacesAndNewlines))
+                typedCode = ""
             }
-            .buttonStyle(KenniSecondaryButtonStyle())
-            .disabled(manualCode.isEmpty)
+            .buttonStyle(.kenniPrimary)
+            .disabled(typedCode.isEmpty)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 20))
     }
 }
 
-private struct DataScannerRepresentable: UIViewControllerRepresentable {
+private struct CameraScanner: UIViewControllerRepresentable {
     let onCode: (String) -> Void
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let controller = DataScannerViewController(
             recognizedDataTypes: [.barcode(symbologies: [.qr])],
-            qualityLevel: .fast,
+            qualityLevel: .balanced,
             isHighlightingEnabled: true)
         controller.delegate = context.coordinator
         try? controller.startScanning()
         return controller
     }
 
-    func updateUIViewController(_ controller: DataScannerViewController, context: Context) {}
+    func updateUIViewController(_ controller: DataScannerViewController, context: Context) {
+        context.coordinator.onCode = onCode
+    }
+
+    static func dismantleUIViewController(_ controller: DataScannerViewController,
+                                          coordinator: Coordinator) {
+        controller.stopScanning()
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode) }
 
+    /// Reports every code that comes into view. Whether it helps is up to the
+    /// screen, so a wrong code never ends the scan.
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        let onCode: (String) -> Void
-        private var delivered = false
+        var onCode: (String) -> Void
 
         init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
 
         func dataScanner(_ scanner: DataScannerViewController,
-                         didAdd added: [RecognizedItem],
-                         allItems: [RecognizedItem]) {
-            guard !delivered else { return }
+                         didAdd added: [RecognizedItem], allItems: [RecognizedItem]) {
             for item in added {
                 if case .barcode(let barcode) = item, let value = barcode.payloadStringValue {
-                    delivered = true
                     onCode(value)
-                    return
                 }
             }
         }

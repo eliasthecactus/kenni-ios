@@ -1,59 +1,88 @@
 import SwiftUI
 
+// MARK: - Backup choice
+
+struct BackupChoiceView: View {
+    @Environment(OnboardingModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        SetupPage(title: L("If you lose this phone"),
+                  text: L("There is no password to reset. So decide now what a new phone can bring back.")) {
+            choice(L("My key"), L("End-to-end encrypted in your own iCloud Keychain. KENNI never sees it."),
+                   isOn: $model.iCloudBackup)
+            choice(L("My people"), L("Your contacts, stored by KENNI but locked with your key. We can't read who they are."),
+                   isOn: $model.contactBackup)
+            if !model.iCloudBackup {
+                NoteBox(icon: "exclamationmark.triangle.fill",
+                        text: L("Then your recovery phrase on paper is the only way back."))
+            }
+        } buttons: {
+            Text(L("You can change both at any time in the settings.")).kenniNote()
+            Button(L("Continue")) { model.backupChosen() }
+                .buttonStyle(.kenniPrimary)
+        }
+    }
+
+    private func choice(_ title: String, _ text: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.kenni(20, .heavy))
+                Text(text)
+                    .font(.kenni(17))
+                    .foregroundStyle(Color.kenniSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tint(PersonColor.own.base)
+        .padding(18)
+        .background(Color.kenniFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}
+
 // MARK: - Recovery phrase display
 
 struct RecoveryPhraseView: View {
     @Environment(OnboardingModel.self) private var model
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                OnboardingHeader(
-                    systemImage: "square.grid.3x3.fill",
-                    title: L("Your recovery phrase"),
-                    subtitle: L("These 12 words are your identity. Write them down on paper and keep them somewhere safe."))
-
-                if let words = model.draft?.mnemonic, words.count == 12 {
-                    GradientBorderCard {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
-                                  spacing: 10) {
-                            ForEach(Array(words.enumerated()), id: \.offset) { index, word in
-                                HStack(spacing: 8) {
-                                    Text("\(index + 1)")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 20, alignment: .trailing)
-                                    Text(word)
-                                        .font(.system(.body, design: .monospaced, weight: .semibold))
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.vertical, 6)
-                                .padding(.horizontal, 10)
-                                .background(Color.kenniBackground.opacity(0.6),
-                                            in: RoundedRectangle(cornerRadius: 8))
-                            }
-                        }
-                    }
-                }
-
-                Label {
-                    Text(L("Anyone with these words can become you — and without them, a lost phone can mean a lost identity. KENNI has no reset button. Don't screenshot them."))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color.kenniAmber)
-                }
-                .padding(14)
-                .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 12))
-
-                Button(L("I wrote them down")) { model.path.append(.confirmPhrase) }
-                    .buttonStyle(KenniPrimaryButtonStyle())
-            }
-            .padding(24)
+        SetupPage(title: L("Write these 12 words on paper"),
+                  text: L("They are your key. With them you can get your seal back on any phone.")) {
+            if let words = model.draft?.mnemonic, words.count == 12 { PhraseGrid(words: words) }
+            NoteBox(icon: "exclamationmark.triangle.fill",
+                    text: L("Anyone with these words can pretend to be you. No screenshot, no photo, never tell anyone. KENNI will never ask for them."))
+        } buttons: {
+            Button(L("I wrote them down")) { model.path.append(.confirmPhrase) }
+                .buttonStyle(.kenniPrimary)
         }
-        .background(Color.kenniBackground)
-        .navigationBarBackButtonHidden()
+    }
+}
+
+struct PhraseGrid: View {
+    let words: [String]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
+                                 count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 0) {
+            ForEach(Array(words.enumerated()), id: \.offset) { index, word in
+                HStack(spacing: 10) {
+                    Text("\(index + 1)")
+                        .font(.kenni(16))
+                        .foregroundStyle(Color.kenniSecondary)
+                        .frame(minWidth: 22, alignment: .trailing)
+                    Text(word)
+                        .font(.kenniMono(20))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 9)
+                .overlay(alignment: .bottom) { Color.kenniLine.frame(height: 1) }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .privacySensitive()
     }
 }
 
@@ -66,46 +95,31 @@ struct PhraseConfirmView: View {
     @State private var wrong = false
 
     var body: some View {
-        VStack(spacing: 24) {
-            OnboardingHeader(
-                systemImage: "checklist",
-                title: L("Quick check"),
-                subtitle: L("Prove your phrase is really written down — pick the right words."))
-
-            if current < quizzes.count {
+        SetupPage(title: quizzes.indices.contains(current)
+                      ? L("Which one is word %d?", quizzes[current].position + 1) : "",
+                  text: L("A quick look at your paper. Question %d of %d.", current + 1, max(quizzes.count, 1))) {
+            if quizzes.indices.contains(current) {
                 let quiz = quizzes[current]
-                VStack(spacing: 16) {
-                    Text(L("Which is word #%d?", quiz.position + 1))
-                        .font(.headline)
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
-                              spacing: 10) {
-                        ForEach(quiz.options, id: \.self) { option in
-                            Button {
-                                choose(option, for: quiz.position)
-                            } label: {
-                                Text(option)
-                                    .font(.system(.body, design: .monospaced, weight: .semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                            }
-                            .buttonStyle(KenniSecondaryButtonStyle())
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                    ForEach(quiz.options, id: \.self) { option in
+                        Button { choose(option, for: quiz.position) } label: {
+                            Text(option)
+                                .font(.kenniMono(19))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
                         }
-                    }
-                    if wrong {
-                        Text(L("Not quite — check your written phrase."))
-                            .font(.footnote)
-                            .foregroundStyle(Color.kenniCoral)
+                        .buttonStyle(.kenni(.outlined(.kenniInk), height: 64))
                     }
                 }
             }
-
-            ProgressView(value: Double(current), total: Double(max(quizzes.count, 1)))
-                .tint(.kenniCyan)
-            Spacer()
-        }
-        .padding(24)
-        .background(Color.kenniBackground)
+            if wrong {
+                Text(L("Not that one. Have another look at your paper."))
+                    .font(.kenni(18, .semibold))
+                    .foregroundStyle(Color.kenniDanger)
+            }
+        } buttons: {}
         .onAppear(perform: buildQuizzes)
+        .sensoryFeedback(.error, trigger: wrong) { _, new in new }
     }
 
     private func buildQuizzes() {
@@ -125,74 +139,24 @@ struct PhraseConfirmView: View {
 
     private func choose(_ option: String, for position: Int) {
         guard let words = model.draft?.mnemonic else { return }
-        if option == words[position] {
-            wrong = false
-            if current + 1 < quizzes.count {
-                current += 1
-            } else {
-                model.phraseConfirmed()
-            }
+        wrong = option != words[position]
+        guard !wrong else { return }
+        if current + 1 < quizzes.count {
+            current += 1
         } else {
-            wrong = true
+            model.phraseConfirmed()
         }
     }
 }
 
-// MARK: - iCloud Keychain backup choice
-
-struct ICloudBackupView: View {
-    @Environment(OnboardingModel.self) private var model
-
-    var body: some View {
-        @Bindable var model = model
-        return VStack(spacing: 24) {
-            OnboardingHeader(
-                systemImage: "icloud.fill",
-                title: L("Back up to iCloud Keychain?"),
-                subtitle: L("Your key is stored end-to-end encrypted in your personal iCloud Keychain. If you lose this phone, a new iPhone restores it automatically."))
-
-            GradientBorderCard {
-                Toggle(isOn: $model.iCloudBackup) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L("iCloud Keychain backup"))
-                            .font(.headline)
-                        Text(L("Recommended — you can change this anytime in settings."))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .tint(.kenniCyan)
-            }
-
-            if !model.iCloudBackup {
-                Label {
-                    Text(L("Without iCloud, your written recovery phrase is the only way back into your identity."))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color.kenniAmber)
-                }
-                .padding(14)
-                .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 12))
-            }
-
-            Spacer()
-            Button(L("Continue")) { model.backupChosen() }
-                .buttonStyle(KenniPrimaryButtonStyle())
-        }
-        .padding(24)
-        .background(Color.kenniBackground)
-    }
-}
-
-// MARK: - Restore (iCloud chooser or phrase — phrase path is fully offline)
+// MARK: - Restore (iCloud chooser or phrase; the phrase path is fully offline)
 
 struct RestoreView: View {
     @Environment(OnboardingModel.self) private var model
     @State private var found: [StoredIdentity] = []
     @State private var phraseText = ""
     @State private var phraseError: String?
+    @FocusState private var isTyping: Bool
 
     private var typedWords: [String] {
         phraseText.lowercased()
@@ -201,33 +165,22 @@ struct RestoreView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                OnboardingHeader(
-                    systemImage: "arrow.counterclockwise.circle.fill",
-                    title: L("Welcome back"),
-                    subtitle: found.count > 1
-                        ? L("Choose which identity to restore, or enter a recovery phrase.")
-                        : L("Restore from iCloud Keychain or with your 12-word recovery phrase."))
-
-                if !found.isEmpty {
-                    VStack(spacing: 10) {
-                        ForEach(Array(found.enumerated()), id: \.element.id) { index, record in
-                            identityRow(record, isMostRecent: index == 0)
-                        }
-                    }
-                    dividerOr
-                }
-
-                phraseEntry
-            }
-            .padding(24)
+        SetupPage(title: L("Welcome back"),
+                  text: found.isEmpty
+                      ? L("Type the 12 words from your paper.")
+                      : L("Your iCloud Keychain knows you. Pick your seal, or type the 12 words from your paper.")) {
+            ForEach(found) { record in identityRow(record) }
+            phraseEntry
+        } buttons: {
+            Button(L("Use these 12 words")) { restoreFromPhrase() }
+                .buttonStyle(.kenniPrimary)
+                .disabled(typedWords.count != 12)
         }
-        .background(Color.kenniBackground)
+        .scrollDismissesKeyboard(.interactively)
         .onAppear { found = SeedVault.allIdentities() }
     }
 
-    private func identityRow(_ record: StoredIdentity, isMostRecent: Bool) -> some View {
+    private func identityRow(_ record: StoredIdentity) -> some View {
         Button {
             Task {
                 // The Keychain chooser needs no phrase, so it needs the phone's
@@ -238,76 +191,47 @@ struct RestoreView: View {
                 model.restored(identity: identity, record: record, fromICloud: true)
             }
         } label: {
-            GradientBorderCard {
-                HStack(spacing: 14) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: 40))
-                        .foregroundStyle(KenniGradient.cool)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(record.name.isEmpty ? L("KENNI identity") : record.name)
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                            if isMostRecent {
-                                Text(L("Last used"))
-                                    .font(.caption2.bold())
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(KenniGradient.cool, in: Capsule())
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                        Text(KenniIdentity.fingerprint(of: Data(base64URLEncoded: record.id) ?? Data()))
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                        Text(L("Used %@", record.lastUsedAt.formatted(.relative(presentation: .named))))
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    Spacer()
-                    Image(systemName: "arrow.down.circle.fill")
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 14) {
+                SealView(key: Data(base64URLEncoded: record.id) ?? Data(), size: 64, color: .white, line: 1.3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(record.name.isEmpty ? L("My seal") : record.name).font(.kenni(22, .heavy))
+                    Text(L("Last used %@", RelativeTime.text(from: record.lastUsedAt, to: .now)))
+                        .font(.kenni(16))
+                        .foregroundStyle(PersonColor.own.line)
                 }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 17, weight: .bold))
             }
+            .foregroundStyle(.white)
+            .padding(18)
+            .background(PersonColor.own.base, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
-    private var dividerOr: some View {
-        HStack {
-            VStack { Divider() }
-            Text(L("or")).font(.footnote).foregroundStyle(.secondary)
-            VStack { Divider() }
-        }
-    }
-
     private var phraseEntry: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L("Enter your recovery phrase"))
-                .font(.headline)
-            TextEditor(text: $phraseText)
-                .font(.system(.body, design: .monospaced))
-                .frame(height: 110)
-                .padding(8)
-                .scrollContentBackground(.hidden)
-                .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 12))
+            TextField(L("Your 12 words"), text: $phraseText, axis: .vertical)
+                .font(.kenniMono(19, bold: false))
+                .lineLimit(4...8)
+                .padding(16)
+                .background(Color.kenniFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-            Text(L("%d of 12 words", typedWords.count))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .focused($isTyping)
+                .privacySensitive()
+            Text(L("%d of 12 words", typedWords.count)).kenniNote()
             if let phraseError {
                 Text(phraseError)
-                    .font(.footnote)
-                    .foregroundStyle(Color.kenniCoral)
+                    .font(.kenni(17, .semibold))
+                    .foregroundStyle(Color.kenniDanger)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Button(L("Restore from phrase")) { restoreFromPhrase() }
-                .buttonStyle(KenniPrimaryButtonStyle(isEnabled: typedWords.count == 12))
-                .disabled(typedWords.count != 12)
         }
     }
 
     private func restoreFromPhrase() {
+        isTyping = false
         do {
             let identity = try KenniIdentity(mnemonic: typedWords)
             phraseError = nil
@@ -315,11 +239,9 @@ struct RestoreView: View {
             let record = SeedVault.identity(id: identity.idString)
             model.restored(identity: identity, record: record, fromICloud: false)
         } catch BIP39Error.unknownWord(let word) {
-            phraseError = L("\"%@\" is not a valid recovery word.", word)
-        } catch BIP39Error.checksumMismatch {
-            phraseError = L("That phrase doesn't check out — one or more words are in the wrong place.")
+            phraseError = L("“%@” isn't one of the possible words. Check the spelling.", word)
         } catch {
-            phraseError = L("That phrase doesn't check out — one or more words are in the wrong place.")
+            phraseError = L("These words don't fit together. At least one is wrong or in the wrong place.")
         }
     }
 }

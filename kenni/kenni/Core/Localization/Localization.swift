@@ -75,13 +75,51 @@ final class LanguageStore {
         }
     }
 
+    /// For dates, lists and "4 seconds ago".
+    var locale: Locale {
+        let region = Locale.current.region?.identifier
+        return Locale(identifier: region.map { "\(language.rawValue)_\($0)" } ?? language.rawValue)
+    }
+
     /// English source strings double as keys; missing translations fall back to English.
     func localized(_ key: String) -> String {
         guard let path = Bundle.main.path(forResource: language.rawValue, ofType: "lproj"),
               let bundle = Bundle(path: path) else {
             return NSLocalizedString(key, comment: "")
         }
-        return bundle.localizedString(forKey: key, value: key, table: nil)
+        let text = bundle.localizedString(forKey: key, value: key, table: nil)
+        // The catalog uses plain apostrophes, which are easier to type and search.
+        return language == .german ? text : text.replacingOccurrences(of: "'", with: "\u{2019}")
+    }
+}
+
+/// Dates and times the way people write them. German follows Swiss usage:
+/// 05.11.2026 and 13.30 Uhr.
+enum DateText {
+    static func day(_ date: Date) -> String {
+        let store = LanguageStore.shared
+        return store.language == .german
+            ? date.formatted(swiss("\(day: .twoDigits).\(month: .twoDigits).\(year: .defaultDigits)"))
+            : date.formatted(.dateTime.day().month(.wide).year().locale(store.locale))
+    }
+
+    /// Without the year, for lists.
+    static func shortDay(_ date: Date) -> String {
+        let store = LanguageStore.shared
+        return store.language == .german
+            ? date.formatted(swiss("\(day: .twoDigits).\(month: .twoDigits)."))
+            : date.formatted(.dateTime.day().month(.abbreviated).locale(store.locale))
+    }
+
+    static func time(_ date: Date) -> String {
+        let store = LanguageStore.shared
+        return store.language == .german
+            ? date.formatted(swiss("\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits)")) + " Uhr"
+            : date.formatted(.dateTime.hour().minute().locale(store.locale))
+    }
+
+    private static func swiss(_ format: Date.FormatString) -> Date.VerbatimFormatStyle {
+        .init(format: format, timeZone: .current, calendar: Calendar(identifier: .gregorian))
     }
 }
 
@@ -92,5 +130,32 @@ func L(_ key: String) -> String {
 }
 
 func L(_ key: String, _ args: CVarArg...) -> String {
-    String(format: LanguageStore.shared.localized(key), arguments: args)
+    let store = LanguageStore.shared
+    let format = store.localized(key)
+    return String(format: store.language == .french ? French.elided(format, args) : format, arguments: args)
+}
+
+nonisolated enum French {
+    /// "de" and "que" lose their e before a name that starts with a vowel: d'Elias, qu'Elias.
+    static func elided(_ format: String, _ args: [any CVarArg]) -> String {
+        var result = ""
+        var position = format.startIndex
+        for (count, match) in format.matches(of: /%(?:(\d)\$)?[@d]/).enumerated() {
+            var before = String(format[position..<match.range.lowerBound])
+            let index = match.1.flatMap { Int($0) }.map { $0 - 1 } ?? count
+            if args.indices.contains(index), startsWithVowel(args[index]),
+               before.firstMatch(of: /\b(?:[Dd]|[Qq]u)e $/) != nil {
+                before = before.dropLast(2) + "\u{2019}"
+            }
+            result += before + match.0
+            position = match.range.upperBound
+        }
+        return result + format[position...]
+    }
+
+    private static func startsWithVowel(_ value: any CVarArg) -> Bool {
+        guard let first = (value as? String)?.first else { return false }
+        let plain = String(first).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        return ["a", "e", "i", "o", "u"].contains(plain)
+    }
 }

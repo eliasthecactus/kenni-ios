@@ -1,107 +1,102 @@
 import SwiftUI
 import UIKit
 
-/// Wraps the main app content and blocks it behind Face ID / PIN.
-/// Locks again when the app goes to background; re-prompts automatically on return.
-/// While the app isn't active (app switcher, Control Center) a cover hides the
-/// content so contacts never show up in the switcher snapshot.
-struct AppLockGate<Content: View>: View {
+/// Keeps the content out of sight and out of reach while KENNI is locked. The
+/// lock itself is in `AppLockWindow`, above any open sheet.
+struct LockedContent<Content: View>: View {
     @Environment(AppLockManager.self) private var lock
-    @Environment(\.scenePhase) private var scenePhase
     @ViewBuilder var content: Content
 
     var body: some View {
-        ZStack {
-            content
-                .accessibilityHidden(lock.isLocked)
-            if lock.isLocked {
-                LockScreen()
-                    .transition(.opacity)
-            } else if scenePhase != .active {
-                PrivacyCover()
+        content
+            .accessibilityHidden(lock.isLocked)
+            .overlay {
+                if lock.isLocked { Color.kenniGround.ignoresSafeArea() }
             }
-        }
-        .animation(.easeOut(duration: 0.2), value: lock.isLocked)
-        .onChange(of: scenePhase) { _, phase in
-            // Lock when leaving; the LockScreen re-prompts itself on the way back.
-            if phase == .background { lock.lock() }
-        }
     }
 }
 
-private struct PrivacyCover: View {
-    var body: some View {
-        ZStack {
-            Color.kenniBackground.ignoresSafeArea()
-            Image(systemName: "checkmark.shield.fill")
-                .font(.system(size: 56, weight: .semibold))
-                .foregroundStyle(KenniGradient.primary)
-                .accessibilityHidden(true)
+/// Covers the whole app with the lock screen, or with the logo while the app
+/// switcher is open, so neither people nor recovery words show up there.
+/// Locks when KENNI goes to the background.
+struct AppLockWindow: ViewModifier {
+    let environment: AppEnvironment
+    let isSetUp: Bool
+    @Environment(AppLockManager.self) private var lock
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var window = OverlayWindow(.lock)
+
+    private var isNeeded: Bool {
+        isSetUp && (lock.isLocked || (scenePhase != .active && !lock.isAskingSystem))
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isNeeded, initial: true) { _, isNeeded in
+                if isNeeded { window.show(CoverView().modifier(environment)) } else { window.hide() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { lock.lock() }
+            }
+    }
+
+    private struct CoverView: View {
+        @Environment(AppLockManager.self) private var lock
+
+        var body: some View {
+            if lock.isLocked {
+                LockScreen()
+            } else {
+                KenniMark(size: 72)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.kenniGround.ignoresSafeArea())
+            }
         }
     }
 }
 
 struct LockScreen: View {
     @Environment(AppLockManager.self) private var lock
-    @Environment(\.scenePhase) private var scenePhase
     @State private var showRetry = false
     @State private var isPrompting = false
 
     var body: some View {
-        ZStack {
-            Color.kenniBackground.ignoresSafeArea()
-            VStack(spacing: 28) {
+        FillingScroll {
+            VStack(spacing: 24) {
                 Spacer()
-                Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 56, weight: .semibold))
-                    .foregroundStyle(KenniGradient.primary)
-                    .accessibilityHidden(true)
-                Text("KENNI")
-                    .font(.largeTitle.bold())
-                    .tracking(4)
-
+                KenniMark(size: 72)
+                Text(verbatim: "KENNI").font(.kenni(34, .heavy))
                 if lock.method == .pin {
-                    PINEntry(title: L("Enter your KENNI PIN")) { pin in
-                        lock.verifyPIN(pin)
-                    }
-                } else if showRetry {
-                    // Only appears if the automatic prompt was cancelled or failed.
-                    Button {
-                        Task { await unlock() }
-                    } label: {
-                        Label(L("Unlock"), systemImage: "faceid")
-                    }
-                    .buttonStyle(KenniPrimaryButtonStyle())
-                    .frame(maxWidth: 220)
+                    PINEntry { lock.verifyPIN($0) }
                 }
                 Spacer()
-                Spacer()
+                if lock.method != .pin, showRetry {
+                    // Only after the automatic prompt was cancelled or failed.
+                    Button(L("Unlock")) { Task { await unlock() } }
+                        .buttonStyle(.kenniPrimary)
+                }
             }
-            .padding()
         }
-        // Fires on first appearance (cold launch)…
+        .background(Color.kenniGround.ignoresSafeArea())
+        .foregroundStyle(Color.kenniInk)
         .task { await unlock() }
-        // …and every time the app comes back to the foreground while still locked.
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active, lock.isLocked {
-                Task { await unlock() }
-            }
+        // …and every time the app comes back while still locked.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await unlock() }
         }
     }
 
     private func unlock() async {
-        guard lock.method != .pin, lock.isLocked, !isPrompting else { return }
+        guard lock.method != .pin, lock.isLocked, !isPrompting,
+              UIApplication.shared.applicationState == .active else { return }
         isPrompting = true
         defer { isPrompting = false }
-        let ok = await lock.unlockWithDeviceAuth(reason: L("Unlock KENNI"))
-        // If the sheet was dismissed/cancelled, surface a button to try again.
-        if !ok { showRetry = true }
+        if await !lock.unlockWithDeviceAuth(reason: L("Unlock KENNI")) { showRetry = true }
     }
 }
 
 /// Six-digit PIN field with wrong-PIN feedback and lockout countdown.
 struct PINEntry: View {
-    let title: String
     let verify: (String) -> AppLockManager.PINResult
     @State private var pin = ""
     @State private var result: AppLockManager.PINResult?
@@ -109,33 +104,23 @@ struct PINEntry: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            SecureField(title, text: $pin)
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 240)
-                .multilineTextAlignment(.center)
+            Text(L("Enter your KENNI PIN")).font(.kenni(19, .semibold))
+            PINField(label: L("Enter your KENNI PIN"), pin: $pin)
                 .focused($focused)
                 .disabled(isLockedOut)
                 .onChange(of: pin) { _, value in
-                    if value.count == 6 {
-                        result = verify(value)
-                        if result != .accepted { pin = "" }
-                    }
+                    guard value.count == 6 else { return }
+                    result = verify(value)
+                    if result != .accepted { pin = "" }
                 }
             switch result {
             case .failed:
-                Text(L("Wrong PIN. Try again."))
-                    .font(.footnote)
-                    .foregroundStyle(Color.kenniCoral)
+                errorText(L("Wrong PIN. Try again."))
             case .lockedOut(let until):
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let seconds = max(0, Int(until.timeIntervalSince(context.date)))
-                    Text(seconds > 0
-                         ? L("Too many wrong PINs. Try again in %d s.", seconds)
-                         : L("You can try again now."))
-                        .font(.footnote)
-                        .foregroundStyle(Color.kenniCoral)
+                    errorText(seconds > 0 ? L("Too many wrong PINs. Try again in %d s.", seconds)
+                                          : L("You can try again now."))
                         .onChange(of: seconds == 0) { _, done in
                             if done { result = nil; focused = true }
                         }
@@ -147,41 +132,53 @@ struct PINEntry: View {
         .onAppear { focused = true }
     }
 
+    private func errorText(_ text: String) -> some View {
+        Text(text)
+            .font(.kenni(17, .semibold))
+            .foregroundStyle(Color.kenniDanger)
+            .multilineTextAlignment(.center)
+    }
+
     private var isLockedOut: Bool {
         if case .lockedOut(let until) = result { return until > Date() }
         return false
     }
 }
 
-/// Shows `AppLockManager.pinPrompt` in its own window above everything —
-/// including sheets — so PIN-only devices confirm signatures like Face ID ones.
-struct PINPromptHost: ViewModifier {
+/// Hidden digits in a large outlined field.
+struct PINField: View {
+    let label: String
+    @Binding var pin: String
+
+    var body: some View {
+        SecureField(label, text: $pin, prompt: Text(verbatim: "••••••"))
+            .keyboardType(.numberPad)
+            .font(.kenniMono(32))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 300, minHeight: 66)
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.kenniInk, lineWidth: 2)
+            }
+            .accessibilityLabel(Text(label))
+            .onChange(of: pin) { _, value in
+                let digits = CodeFormat.digits(value)
+                if digits != value { pin = digits }
+            }
+    }
+}
+
+/// Shows `AppLockManager.pinPrompt` above everything, so phones that only have a
+/// PIN confirm signatures the same way as those with Face ID.
+struct PINPromptWindow: ViewModifier {
+    let environment: AppEnvironment
     @Environment(AppLockManager.self) private var lock
-    @State private var window: UIWindow?
+    @State private var window = OverlayWindow(.pin)
 
     func body(content: Content) -> some View {
         content.onChange(of: lock.pinPrompt?.id) { _, id in
-            if id != nil { present() } else { dismiss() }
+            if id != nil { window.show(PINPromptView().modifier(environment)) } else { window.hide() }
         }
-    }
-
-    private func present() {
-        guard window == nil, let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }) else { return }
-        let host = UIHostingController(rootView: PINPromptView().environment(lock))
-        host.view.backgroundColor = .clear
-        let overlay = UIWindow(windowScene: scene)
-        overlay.windowLevel = .alert + 1
-        overlay.rootViewController = host
-        overlay.overrideUserInterfaceStyle = .dark
-        overlay.makeKeyAndVisible()
-        window = overlay
-    }
-
-    private func dismiss() {
-        window?.isHidden = true
-        window = nil
     }
 }
 
@@ -189,29 +186,20 @@ private struct PINPromptView: View {
     @Environment(AppLockManager.self) private var lock
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea()
-            VStack(spacing: 20) {
-                Image(systemName: "lock.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(KenniGradient.primary)
-                    .accessibilityHidden(true)
+        FillingScroll {
+            VStack(spacing: 24) {
+                Spacer()
+                KenniMark(size: 56)
                 Text(lock.pinPrompt?.reason ?? "")
-                    .font(.headline)
+                    .font(.kenni(26, .heavy))
                     .multilineTextAlignment(.center)
-                PINEntry(title: L("Enter your KENNI PIN")) { pin in
-                    lock.finishPINPrompt(with: pin)
-                }
+                PINEntry { lock.finishPINPrompt(with: $0) }
+                Spacer()
                 Button(L("Cancel")) { _ = lock.finishPINPrompt(with: nil) }
-                    .buttonStyle(KenniSecondaryButtonStyle())
+                    .buttonStyle(.kenniSecondary)
             }
-            .padding(24)
-            .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 24))
-            .padding(24)
         }
+        .background(Color.kenniGround.ignoresSafeArea())
+        .foregroundStyle(Color.kenniInk)
     }
-}
-
-extension View {
-    func pinPromptHost() -> some View { modifier(PINPromptHost()) }
 }

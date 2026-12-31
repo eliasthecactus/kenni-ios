@@ -6,116 +6,87 @@ import SwiftData
 /// - Re-run setup: keeps your keys so you can restore them; just redoes onboarding.
 struct ResetView: View {
     @Environment(IdentityStore.self) private var identityStore
-    @Environment(AppLockManager.self) private var lock
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
     @State private var confirmWipe = false
+    @State private var isWorking = false
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    OnboardingHeader(
-                        systemImage: "arrow.counterclockwise",
-                        title: L("Reset KENNI"),
-                        subtitle: L("Pick how far you want to go. Read carefully — one option cannot be undone."))
-
-                    option(
-                        icon: "arrow.triangle.2.circlepath",
-                        tint: KenniGradient.cool,
-                        title: L("Re-run setup"),
-                        body: L("Keeps your keys safe in the Keychain. You can create a new identity or restore an existing one. Your contacts on this device stay."),
-                        button: L("Re-run setup"),
-                        destructive: false) {
-                            Task {
-                                await unregisterThisDevice()
-                                identityStore.reset(wipeKeychain: false)
-                                dismiss()
-                            }
-                        }
-
-                    option(
-                        icon: "trash",
-                        tint: KenniGradient.warm,
-                        title: L("Start completely fresh"),
-                        body: L("Erases every identity from this device and from iCloud Keychain, plus all contacts. Without your written recovery phrase this cannot be undone."),
-                        button: L("Erase everything"),
-                        destructive: true) {
-                            confirmWipe = true
-                        }
+        FillingScroll {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    BackButton(isClose: true).disabled(isWorking)
+                    Spacer()
                 }
-                .padding(24)
-            }
-            .background(Color.kenniBackground)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(L("Cancel")) { dismiss() }
+                Text(L("Start over")).kenniHeading(44)
+                option(L("Go through the setup again"),
+                       L("Your key stays safe in the Keychain, and your people stay on this phone. You can get your seal back or make a new one.")) {
+                    Button(L("Set up again")) { Task { await setUpAgain() } }
+                        .buttonStyle(.kenniPrimary)
                 }
-            }
-            .confirmationDialog(L("Erase everything?"), isPresented: $confirmWipe,
-                                titleVisibility: .visible) {
-                Button(L("Erase everything"), role: .destructive) {
-                    Task { await wipeEverything() }
+                option(L("Erase everything"),
+                       L("Deletes your seal from this phone and from iCloud Keychain, all your people, and everything the KENNI server has. Only your recovery phrase on paper could bring the seal back.")) {
+                    Button { confirmWipe = true } label: {
+                        if isWorking { ProgressView() } else { Text(L("Erase everything")) }
+                    }
+                    .buttonStyle(.kenniDanger)
                 }
-            } message: {
-                Text(L("This deletes all identities and contacts on this device and in iCloud Keychain, and everything the KENNI relay holds for them. This cannot be undone."))
+                Spacer(minLength: 0)
             }
+            .disabled(isWorking)
+        }
+        .background(Color.kenniGround.ignoresSafeArea())
+        .foregroundStyle(Color.kenniInk)
+        .confirmationDialog(L("Erase everything?"), isPresented: $confirmWipe,
+                            titleVisibility: .visible) {
+            Button(L("Erase everything"), role: .destructive) {
+                Task { await wipeEverything() }
+            }
+        } message: {
+            Text(L("This can't be undone."))
         }
     }
 
-    private func option(icon: String, tint: LinearGradient, title: String, body: String,
-                        button: String, destructive: Bool,
-                        action: @escaping () -> Void) -> some View {
-        GradientBorderCard {
-            VStack(alignment: .leading, spacing: 12) {
-                Label(title, systemImage: icon)
-                    .font(.headline)
-                    .foregroundStyle(tint)
-                Text(body)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Button(button, action: action)
-                    .buttonStyle(destructive
-                                 ? AnyButtonStyle(KenniSecondaryButtonStyle(foreground: .kenniCoral))
-                                 : AnyButtonStyle(KenniPrimaryButtonStyle()))
-            }
+    private func option(_ title: String, _ text: String,
+                        @ViewBuilder button: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.kenni(22, .heavy)).fixedSize(horizontal: false, vertical: true)
+            Text(text).kenniNote(17)
+            button().padding(.top, 4)
         }
+        .padding(18)
+        .background(Color.kenniFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
-    /// Stops pushes for the current identity to this phone.
-    private func unregisterThisDevice() async {
-        guard let identity = identityStore.identity, let token = PushDebug.token else { return }
-        try? await APIClient(identity: identity).unregisterDevice(apnsToken: token)
+    private func setUpAgain() async {
+        isWorking = true
+        // Stops pushes for the current identity to this phone.
+        if let identity = identityStore.identity, let token = PushDebug.token {
+            try? await APIClient(identity: identity).unregisterDevice(apnsToken: token)
+        }
+        RelaySync.shared.reset()
+        identityStore.reset(wipeKeychain: false)
+        dismiss()
     }
 
     private func wipeEverything() async {
-        // Ask the relay to forget every identity on this phone (best effort —
+        isWorking = true
+        // First, so that no upload that's still waiting brings the backup back.
+        RelaySync.shared.reset()
+        // Ask the relay to forget every identity on this phone (best effort:
         // offline erasing still works locally).
         for record in SeedVault.allIdentities() {
             if let identity = try? KenniIdentity(entropy: record.entropy) {
                 try? await APIClient(identity: identity).eraseEverything()
             }
         }
-        // Purge SwiftData: profile, contacts, verification history.
         try? modelContext.delete(model: UserProfile.self)
         try? modelContext.delete(model: Contact.self)
         try? modelContext.delete(model: VerificationRecord.self)
         try? modelContext.save()
+        ContactBackup.forgetAllRemovals()
         identityStore.reset(wipeKeychain: true)
         dismiss()
-    }
-}
-
-/// Small type eraser so a computed property can return either button style.
-struct AnyButtonStyle: ButtonStyle {
-    private let makeBodyClosure: (Configuration) -> AnyView
-
-    init<S: ButtonStyle>(_ style: S) {
-        makeBodyClosure = { config in AnyView(style.makeBody(configuration: config)) }
-    }
-
-    func makeBody(configuration: Configuration) -> some View {
-        makeBodyClosure(configuration)
     }
 }

@@ -1,13 +1,13 @@
 import SwiftUI
 import SwiftData
 
-/// A business says it is contacting us right now. Shows who (as approved by
+/// A company says it is contacting us right now. Shows who (as approved by
 /// KENNI) and lets the customer confirm or flag it.
 struct OutboundVerificationView: View {
     let verificationID: UUID
+    let onClose: () -> Void
     @Environment(IdentityStore.self) private var identityStore
     @Environment(AppLockManager.self) private var lock
-    @Environment(\.dismiss) private var dismiss
 
     enum Phase {
         case loading
@@ -18,34 +18,31 @@ struct OutboundVerificationView: View {
     }
 
     @State private var phase: Phase = .loading
+    @State private var isAnswering = false
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    switch phase {
-                    case .loading:
-                        ProgressView().padding(.top, 80)
-                    case .ready(let verification):
-                        ready(verification)
-                    case .answered(let confirmed, let verification):
-                        answered(confirmed, verification)
-                    case .expired:
-                        message(icon: "clock.badge.xmark", title: L("This confirmation expired"),
-                                text: L("Ask the business to send it again while you're talking."))
-                    case .failed:
-                        message(icon: "exclamationmark.triangle.fill",
-                                title: L("Couldn't load the confirmation"),
-                                text: L("Check your connection and try again from the notification."))
-                    }
+        InkScreen {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    CircleButton(icon: "xmark", label: L("Close"), fill: .white,
+                                 foreground: .kenniInkFixed, action: onClose)
+                    Spacer()
                 }
-                .padding(24)
-            }
-            .background(Color.kenniBackground)
-            .navigationTitle(L("Who is contacting you?"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button(L("Close")) { dismiss() } }
+                switch phase {
+                case .loading:
+                    ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 120)
+                    Spacer()
+                case .ready(let verification):
+                    ready(verification)
+                case .answered(let confirmed, let verification):
+                    answered(confirmed, verification)
+                case .expired:
+                    message(title: L("This confirmation expired"),
+                            text: L("Ask the company to send it again while you're talking."))
+                case .failed:
+                    message(title: L("Couldn't load the confirmation"),
+                            text: L("Check your connection and try again from the notification."))
+                }
             }
         }
         .task { await load() }
@@ -54,68 +51,49 @@ struct OutboundVerificationView: View {
     @ViewBuilder
     private func ready(_ verification: APIClient.OutboundVerification) -> some View {
         BusinessLogo(business: verification.business).padding(.top, 12)
-        Label(L("Approved by KENNI"), systemImage: "checkmark.seal.fill")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(KenniGradient.cool)
-        Text(verification.business.name)
-            .font(.largeTitle.bold())
-            .multilineTextAlignment(.center)
-        Text(L("%@ says they are contacting you right now.", verification.representative.displayName))
-            .font(.title3)
-            .multilineTextAlignment(.center)
-        Text(verification.business.address)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-        Text(L("Are you talking to them right now?"))
-            .font(.headline)
-            .padding(.top, 8)
-        Button {
-            Task { await answer(true, verification) }
-        } label: {
-            Label(L("Yes, we're in contact"), systemImage: "checkmark.circle.fill")
+        Text(L("%@ says they're contacting you now", verification.business.name)).kenniHeading(42)
+        VStack(spacing: 0) {
+            InkFact(L("Who"), verification.representative.displayName)
+            InkFact(L("Address"), verification.business.address)
         }
-        .buttonStyle(KenniPrimaryButtonStyle(fill: .kenniCyan))
-        Button {
-            Task { await answer(false, verification) }
-        } label: {
-            Label(L("I don't know this"), systemImage: "xmark.octagon.fill")
-        }
-        .buttonStyle(KenniSecondaryButtonStyle(foreground: .kenniCoral))
+        Text(L("Are you talking to them right now?")).kenniBody(20)
+        Spacer(minLength: 20)
+        Button(L("Yes, we're in contact")) { answer(true, verification) }
+            .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed), height: 66, fontSize: 21))
+            .disabled(isAnswering)
+        Button(L("No, I'm not")) { answer(false, verification) }
+            .buttonStyle(.kenni(.outlined(.white), height: 66, fontSize: 21))
+            .disabled(isAnswering)
     }
 
     @ViewBuilder
     private func answered(_ confirmed: Bool, _ verification: APIClient.OutboundVerification) -> some View {
-        Image(systemName: confirmed ? "checkmark.seal.fill" : "hand.raised.fill")
-            .font(.system(size: 80, weight: .semibold))
-            .foregroundStyle(confirmed ? AnyShapeStyle(KenniGradient.cool) : AnyShapeStyle(Color.kenniAmber))
-            .padding(.top, 60)
-            .accessibilityHidden(true)
+        BusinessLogo(business: verification.business).padding(.top, 12)
         Text(confirmed
-             ? L("It's really %@", verification.business.name)
-             : L("%@ was told you don't know this.", verification.business.name))
-            .font(.title2.bold())
-            .multilineTextAlignment(.center)
+             ? L("This is really %@", verification.business.name)
+             : L("Hang up. %@ knows it wasn't you.", verification.business.name))
+            .kenniHeading(46)
         Text(confirmed
-             ? L("The confirmation came from a device KENNI approved for this business.")
-             : L("If someone on the phone claims to be from this business, hang up and call the number on their official website."))
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-        Button(L("Done")) { dismiss() }
-            .buttonStyle(KenniPrimaryButtonStyle())
-            .padding(.top, 20)
+             ? L("The confirmation came from a device KENNI approved for this company.")
+             : L("If someone claims to be from this company, end the call and dial the number on their official website."))
+            .kenniBody(20)
+        Spacer(minLength: 20)
+        if confirmed {
+            Text(L("A real bank never asks for your password or card PIN."))
+                .kenniBody(18)
+                .foregroundStyle(InkFact.quiet)
+        }
+        Button(L("Done"), action: onClose)
+            .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed)))
     }
 
-    private func message(icon: String, title: String, text: String) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: icon)
-                .font(.system(size: 64))
-                .foregroundStyle(Color.kenniAmber)
-                .padding(.top, 60)
-                .accessibilityHidden(true)
-            Text(title).font(.title3.bold()).multilineTextAlignment(.center)
-            Text(text).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
+    @ViewBuilder
+    private func message(title: String, text: String) -> some View {
+        Text(title).kenniHeading(42).padding(.top, 24)
+        Text(text).kenniBody(20)
+        Spacer(minLength: 20)
+        Button(L("Done"), action: onClose)
+            .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed)))
     }
 
     private func load() async {
@@ -129,27 +107,31 @@ struct OutboundVerificationView: View {
         }
     }
 
-    private func answer(_ confirmed: Bool, _ verification: APIClient.OutboundVerification) async {
-        guard let identity = identityStore.identity,
-              await lock.authenticate(reason: L("Confirm that it is really you")) else { return }
-        do {
-            try await APIClient(identity: identity).answerOutbound(id: verificationID,
-                                                                   confirmed: confirmed)
-            phase = .answered(confirmed, verification)
-        } catch APIError.http(410, _) {
-            phase = .expired
-        } catch {
-            phase = .failed
+    private func answer(_ confirmed: Bool, _ verification: APIClient.OutboundVerification) {
+        guard let identity = identityStore.identity, !isAnswering else { return }
+        isAnswering = true
+        Task {
+            defer { isAnswering = false }
+            guard await lock.authenticate(reason: L("Confirm that it is really you")) else { return }
+            do {
+                try await APIClient(identity: identity).answerOutbound(id: verificationID,
+                                                                       confirmed: confirmed)
+                phase = .answered(confirmed, verification)
+            } catch APIError.http(410, _) {
+                phase = .expired
+            } catch {
+                phase = .failed
+            }
         }
     }
 }
 
-/// A family member's check failed — someone may be impersonating one of their
-/// contacts, and they might be on the phone with them right now.
+/// A family member's check failed, or they asked for help. They might be on the
+/// phone with someone right now.
 struct FamilyAlertView: View {
     let alertID: UUID
+    let onClose: () -> Void
     @Environment(IdentityStore.self) private var identityStore
-    @Environment(\.dismiss) private var dismiss
     @Query private var contacts: [Contact]
 
     enum Phase {
@@ -165,31 +147,75 @@ struct FamilyAlertView: View {
             switch phase {
             case .loading:
                 ProgressView()
+                    .tint(.kenniInk)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.kenniBackground)
+                    .background(Color.kenniGround.ignoresSafeArea())
+            case .ready(let sender, let message) where message.outcome == FamilyAlerts.helpOutcome:
+                help(for: sender, sentAt: message.at)
             case .ready(let sender, let message):
-                ScamAlertView(
-                    title: L("A KENNI check on %@'s phone just failed.", sender.displayName),
-                    message: message.outcome == VerificationOutcome.denied.rawValue
-                        ? L("“%@” said it wasn't them. Someone may be pretending to be %@ and talking to %@ right now. Call %@ on a number you know.",
-                            message.subject, message.subject, sender.displayName, sender.displayName)
-                        : L("The check of “%@” didn't pass. Call %@ on a number you know and make sure they're OK.",
-                            message.subject, sender.displayName)
-                ) { dismiss() }
+                alarm(from: sender, message)
             case .unreadable:
-                VStack(spacing: 16) {
-                    Text(L("A family alert arrived, but it couldn't be read."))
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                    Button(L("Close")) { dismiss() }
-                        .buttonStyle(KenniSecondaryButtonStyle())
+                FillingScroll {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(L("A family alert couldn't be read")).kenniHeading(40).padding(.top, 40)
+                        Text(L("It may be from someone who isn't in your KENNI, or it is older than a day.")).kenniNote(19)
+                        Spacer(minLength: 20)
+                        Button(L("Done"), action: onClose).buttonStyle(.kenniPrimary)
+                    }
                 }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.kenniBackground)
+                .background(Color.kenniGround.ignoresSafeArea())
+                .foregroundStyle(Color.kenniInk)
             }
         }
         .task { await load() }
+    }
+
+    /// "I'm unsure." Their colour, not red: nothing has gone wrong yet.
+    private func help(for sender: Contact, sentAt: Double) -> some View {
+        FloodScreen(color: sender.color.base) {
+            VStack(alignment: .leading, spacing: 14) {
+                FittingSeal(size: 260) {
+                    SealView(key: sender.idKey, size: $0, color: sender.color.line, line: 0.7,
+                             condition: sender.sealCondition)
+                }
+                Text(L("%@ needs your help", sender.displayName)).kenniHeading(46)
+                Text(L("Someone is contacting %@, and they aren't sure who it is. Call them now.", sender.displayName))
+                    .kenniBody(20)
+                sentLine(sentAt)
+                Spacer(minLength: 20)
+                CallButton(contact: sender, title: L("Call %@", sender.displayName),
+                           style: .kenni(.filled(.white, text: .kenniInkFixed)))
+                Button(L("Done"), action: onClose).buttonStyle(.kenni(.outlined(.white)))
+            }
+        }
+    }
+
+    private func alarm(from sender: Contact, _ message: FamilyAlerts.Message) -> some View {
+        FloodScreen(color: PersonColor.danger.base) {
+            VStack(alignment: .leading, spacing: 14) {
+                FittingSeal(size: 226) {
+                    SealView(key: sender.idKey, size: $0, color: PersonColor.danger.line, line: 0.9,
+                             condition: .broken)
+                }
+                .padding(.bottom, 6)
+                Text(L("%@ may be talking to a scammer", sender.displayName)).kenniHeading(44)
+                Text(message.outcome == VerificationOutcome.denied.rawValue
+                     ? L("Someone contacted %@ as “%@”. The real one just said it isn't them.",
+                         sender.displayName, message.subject)
+                     : L("%@ checked “%@”, and the check failed.", sender.displayName, message.subject))
+                    .kenniBody(20)
+                sentLine(message.at)
+                Spacer(minLength: 20)
+                CallButton(contact: sender, title: L("Call %@ now", sender.displayName),
+                           style: .kenni(.filled(.white, text: PersonColor.danger.base)))
+                Button(L("Done"), action: onClose).buttonStyle(.kenni(.outlined(.white)))
+            }
+        }
+    }
+
+    private func sentLine(_ timestamp: Double) -> some View {
+        Text(L("Sent %@", RelativeTime.text(from: Date(timeIntervalSince1970: timestamp), to: .now)))
+            .font(.kenni(18, .semibold))
     }
 
     private func load() async {

@@ -12,9 +12,9 @@ enum VerificationLog {
         try? context.save()
         guard let identity, FamilyAlerts.shouldAlert(outcome) else { return }
         let helpers = (try? context.fetch(FetchDescriptor<Contact>()))?
-            .filter { $0.receivesFailureAlerts == true } ?? []
+            .filter(\.isHelper) ?? []
         guard !helpers.isEmpty else { return }
-        Task { await FamilyAlerts.send(about: contact, outcome: outcome, helpers: helpers,
+        Task { await FamilyAlerts.send(about: contact, outcome: outcome, to: helpers,
                                        identity: identity) }
     }
 }
