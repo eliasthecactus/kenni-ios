@@ -44,6 +44,18 @@ struct LanguageTests {
         return found.sorted { ($0.1 ?? "") < ($1.1 ?? "") }.map { String($0.2) }
     }
 
+    @Test func frenchDropsTheEBeforeAVowel() {
+        let before = LanguageStore.shared.language
+        defer { LanguageStore.shared.language = before }
+        LanguageStore.shared.language = .french
+        #expect(L("%@'s seal", "Elias") == "Sceau d\u{2019}Elias")
+        #expect(L("%@'s seal", "Élodie") == "Sceau d\u{2019}Élodie")
+        #expect(L("%@'s seal", "Ladina") == "Sceau de Ladina")
+        #expect(L("Type what %@ says back", "Anna") == "Saisis ce qu\u{2019}Anna répond")
+        #expect(L("That's %@'s seal, not %@'s.", "Marco", "Ida") == "C\u{2019}est le sceau de Marco, pas celui d\u{2019}Ida.")
+        #expect(French.elided("Le code %2$@ de %1$@", ["Ueli", "Bob"]) == "Le code %2$@ d\u{2019}%1$@")
+    }
+
     @Test func germanIsSwiss() throws {
         let catalog = try JSONDecoder().decode(Catalog.self, from: Data(
             contentsOf: project.appending(path: "kenni/Resources/Localizable.xcstrings"))).strings

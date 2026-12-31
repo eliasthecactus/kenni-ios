@@ -130,5 +130,32 @@ func L(_ key: String) -> String {
 }
 
 func L(_ key: String, _ args: CVarArg...) -> String {
-    String(format: LanguageStore.shared.localized(key), arguments: args)
+    let store = LanguageStore.shared
+    let format = store.localized(key)
+    return String(format: store.language == .french ? French.elided(format, args) : format, arguments: args)
+}
+
+nonisolated enum French {
+    /// "de" and "que" lose their e before a name that starts with a vowel: d'Elias, qu'Elias.
+    static func elided(_ format: String, _ args: [any CVarArg]) -> String {
+        var result = ""
+        var position = format.startIndex
+        for (count, match) in format.matches(of: /%(?:(\d)\$)?[@d]/).enumerated() {
+            var before = String(format[position..<match.range.lowerBound])
+            let index = match.1.flatMap { Int($0) }.map { $0 - 1 } ?? count
+            if args.indices.contains(index), startsWithVowel(args[index]),
+               before.firstMatch(of: /\b(?:[Dd]|[Qq]u)e $/) != nil {
+                before = before.dropLast(2) + "\u{2019}"
+            }
+            result += before + match.0
+            position = match.range.upperBound
+        }
+        return result + format[position...]
+    }
+
+    private static func startsWithVowel(_ value: any CVarArg) -> Bool {
+        guard let first = (value as? String)?.first else { return false }
+        let plain = String(first).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        return ["a", "e", "i", "o", "u"].contains(plain)
+    }
 }
