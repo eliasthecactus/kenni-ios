@@ -7,36 +7,37 @@ struct SettingsView: View {
     @Environment(IdentityStore.self) private var identityStore
     @Environment(AppLockManager.self) private var lock
     @Environment(AppPreferences.self) private var preferences
+    @Environment(LanguageStore.self) private var languageStore
     @Environment(\.dismiss) private var dismiss
+    @Query private var profiles: [UserProfile]
 
     @State private var iCloudBackup = false
+    @State private var contactBackup = false
+    @State private var isChangingBackup = false
+    @State private var backupMessage: String?
     @State private var revealedPhrase: [String]?
     @State private var showReset = false
     @State private var lockMethod: AppLockManager.Method?
     @State private var showSetPIN = false
-    @State private var lockError: String?
     @State private var versionTaps = 0
-    @State private var debugUnlocked = false
-    @State private var copiedID = false
 
     private let benavoURL = URL(string: "https://benavo.ch")!
+    private let privacyURL = URL(string: "https://benavo.ch/apps/kenni")!
     private let featureRequestURL = URL(string: "mailto:kenni@benavo.ch?subject=KENNI%20feature%20request")!
 
     var body: some View {
         NavigationStack {
             List {
-                profileSection
+                youSection
                 simpleModeSection
-                languageSection
-                lockSection
                 backupSection
                 phraseSection
-                feedbackSection
+                lockSection
                 aboutSection
                 resetSection
             }
-            .navigationTitle(L("Settings"))
-            .navigationBarTitleDisplayMode(.inline)
+            .scrollContentBackground(.hidden)
+            .kenniPage(L("Settings"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L("Done")) { dismiss() }
@@ -45,18 +46,127 @@ struct SettingsView: View {
         }
         .onAppear {
             iCloudBackup = identityStore.iCloudEnabledForActive
+            contactBackup = RelaySync.shared.isBackupEnabled
             lockMethod = lock.method
         }
-        .onDisappear { revealedPhrase = nil }
+        .onChange(of: lock.isLocked) { _, isLocked in
+            if isLocked { revealedPhrase = nil }
+        }
         .fullScreenCover(isPresented: $showReset) { ResetView() }
         .sheet(isPresented: $showSetPIN) {
             SetPINSheet { pin in
-                do {
-                    try lock.setPIN(pin)
-                    lockMethod = .pin
-                    lockError = nil
-                } catch {
-                    lockError = L("Couldn't save the PIN. Please try again.")
+                try lock.setPIN(pin)
+                lockMethod = .pin
+            }
+        }
+    }
+
+    // MARK: You
+
+    private var youSection: some View {
+        section(nil, footer: L("The fingerprint is the exact version of your seal. People can compare it with the one they have.")) {
+            NavigationLink { EditProfileView() } label: {
+                row(L("Your name"), profiles.first?.name ?? "")
+            }
+            NavigationLink { LanguageList() } label: {
+                row(L("Language"), languageStore.language.nativeName)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("Fingerprint"))
+                FingerprintText(fingerprint: identityStore.identity?.fingerprint ?? "", size: 16)
+                    .foregroundStyle(Color.kenniSecondary)
+            }
+        }
+    }
+
+    private var simpleModeSection: some View {
+        @Bindable var preferences = preferences
+        return section(nil, footer: L("Large text, one big block per person, and a button that asks family for help. Good for parents and grandparents.")) {
+            Toggle(L("Simple mode"), isOn: $preferences.simpleMode)
+        }
+    }
+
+    // MARK: Backup
+
+    private var backupSection: some View {
+        section(L("If you lose this phone"), footer: backupFooter) {
+            Toggle(isOn: Binding(get: { iCloudBackup }, set: { setKeyBackup($0) })) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("My key"))
+                    quiet(iCloudBackup ? L("In your iCloud Keychain, end-to-end encrypted")
+                                       : L("Only on this phone and on your paper"))
+                }
+            }
+            Toggle(isOn: Binding(get: { contactBackup }, set: { setContactBackup($0) })) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("My people"))
+                    quiet(contactBackupState)
+                }
+            }
+            .disabled(isChangingBackup)
+        }
+    }
+
+    private var contactBackupState: String {
+        guard contactBackup else { return L("Only on this phone") }
+        return switch RelaySync.shared.backupState {
+        case .off, .saving: L("Saving")
+        case .saved(let date): L("Saved %@", RelativeTime.text(from: date, to: .now))
+        case .failed: L("Couldn't be saved. KENNI tries again on its own.")
+        }
+    }
+
+    private var backupFooter: String {
+        backupMessage ?? L("Your people are locked with your key before they leave this phone. KENNI can't read them.")
+    }
+
+    private func setKeyBackup(_ enabled: Bool) {
+        Task {
+            guard await lock.authenticate(reason: L("Confirm to change the backup")) else { return }
+            identityStore.setICloudBackupForActive(enabled)
+            iCloudBackup = identityStore.iCloudEnabledForActive
+        }
+    }
+
+    private func setContactBackup(_ enabled: Bool) {
+        backupMessage = nil
+        guard enabled else {
+            contactBackup = false
+            RelaySync.shared.disableBackup()
+            return
+        }
+        contactBackup = true
+        isChangingBackup = true
+        Task {
+            defer { isChangingBackup = false }
+            switch await RelaySync.shared.enableBackup() {
+            case .restored(let count) where count > 0:
+                backupMessage = count == 1 ? L("1 person came back from an earlier backup.")
+                                           : L("%d people came back from an earlier backup.", count)
+            case .restored, .none:
+                break
+            case .failed:
+                contactBackup = false
+                backupMessage = L("That didn't work. Check your connection and try again.")
+            }
+        }
+    }
+
+    // MARK: Recovery phrase
+
+    private var phraseSection: some View {
+        section(L("Recovery phrase"), footer: L("KENNI will never ask you for these words. Anyone who does is a scammer.")) {
+            if let words = revealedPhrase {
+                PhraseGrid(words: words)
+                button(L("Hide")) { revealedPhrase = nil }
+            } else {
+                button(L("Show the 12 words")) {
+                    Task {
+                        // Always asks again, whatever the lock method: these words are the identity.
+                        if await lock.authenticate(reason: L("Show the recovery phrase")) {
+                            revealedPhrase = identityStore.identity?.mnemonic
+                        }
+                    }
                 }
             }
         }
@@ -65,296 +175,138 @@ struct SettingsView: View {
     // MARK: App lock
 
     private var lockSection: some View {
-        Section {
-            LabeledContent(L("Unlock method"), value: methodName)
-
+        section(L("App lock"), footer: L("KENNI asks before anything is confirmed in your name.")) {
+            row(L("Unlock with"), lockMethod == .pin ? L("KENNI PIN") : lock.deviceAuthName)
             if lock.deviceAuthAvailable, lockMethod == .pin {
-                Button {
-                    Task { await enableDeviceAuth() }
-                } label: {
-                    Label(lock.biometryType == .faceID ? L("Use Face ID")
-                          : lock.biometryType == .touchID ? L("Use Touch ID")
-                          : L("Use device passcode"),
-                          systemImage: lock.biometryType == .touchID ? "touchid" : "faceid")
+                button(L("Use %@ instead", lock.deviceAuthName)) {
+                    Task {
+                        // Needs the PIN first, the same as the other way round.
+                        guard await lock.authenticate(reason: L("Confirm to change the app lock")),
+                              await lock.switchToDeviceAuth(reason: L("Protect KENNI")) else { return }
+                        lockMethod = .deviceAuth
+                    }
                 }
             }
-
-            // Changing how KENNI is unlocked needs the current unlock first —
-            // otherwise anyone holding the open app could set their own PIN.
-            Button {
+            // Changing how KENNI is unlocked needs the current unlock first.
+            // Otherwise anyone holding the open app could set their own PIN.
+            button(lockMethod == .pin ? L("Change the PIN") : L("Use a KENNI PIN instead")) {
                 Task {
                     if await lock.authenticate(reason: L("Confirm to change the app lock")) {
                         showSetPIN = true
                     }
                 }
-            } label: {
-                Label(lockMethod == .pin ? L("Change PIN") : L("Set a KENNI PIN"),
-                      systemImage: "number")
-            }
-
-            if let lockError {
-                Text(lockError).font(.footnote).foregroundStyle(Color.kenniCoral)
-            }
-        } header: {
-            Text(L("App lock"))
-        } footer: {
-            Text(L("KENNI locks itself and asks again before anything is signed in your name."))
-        }
-    }
-
-    private var methodName: String {
-        switch lockMethod {
-        case .deviceAuth:
-            switch lock.biometryType {
-            case .faceID: L("Face ID")
-            case .touchID: L("Touch ID")
-            default: L("Device passcode")
-            }
-        case .pin: L("KENNI PIN")
-        case .none: L("Not set")
-        }
-    }
-
-    private func enableDeviceAuth() async {
-        let label = lock.biometryType == .faceID ? L("Enable Face ID")
-                  : lock.biometryType == .touchID ? L("Enable Touch ID")
-                  : L("Enable device passcode")
-        if await lock.switchToDeviceAuth(reason: label) {
-            lockMethod = .deviceAuth
-            lockError = nil
-        }
-    }
-
-    // MARK: Profile
-
-    private var profileSection: some View {
-        Section {
-            NavigationLink {
-                EditProfileView()
-            } label: {
-                Label(L("Your name"), systemImage: "person.crop.circle")
-            }
-            LabeledContent(L("Fingerprint")) {
-                Text(identityStore.identity?.fingerprint ?? "—")
-                    .font(.system(.footnote, design: .monospaced))
-            }
-            if let kenniID = identityStore.identity?.kenniID {
-                Button {
-                    UIPasteboard.general.string = kenniID
-                    copiedID = true
-                } label: {
-                    LabeledContent(L("KENNI ID for businesses")) {
-                        Text(copiedID ? L("Copied") : kenniID)
-                            .font(.system(.footnote, design: .monospaced))
-                    }
-                }
-                .foregroundStyle(.primary)
-            }
-        } header: {
-            Text(L("Your identity"))
-        } footer: {
-            Text(L("Read your KENNI ID to a business so it can confirm on your phone who is contacting you."))
-        }
-    }
-
-    private var simpleModeSection: some View {
-        @Bindable var preferences = preferences
-        return Section {
-            Toggle(isOn: $preferences.simpleMode) {
-                Label(L("Simple mode"), systemImage: "textformat.size.larger")
-            }
-            .tint(.kenniCyan)
-        } footer: {
-            Text(L("Bigger text and just the essentials: your family and contacts, one tap to check. Good for parents and grandparents."))
-        }
-    }
-
-    private var languageSection: some View {
-        Section(L("Language")) {
-            LanguageRow()
-        }
-    }
-
-    // MARK: Backup
-
-    private var backupSection: some View {
-        Section {
-            HStack {
-                Label {
-                    Text(iCloudBackup ? L("Backed up to iCloud Keychain")
-                                      : L("Stored on this device only"))
-                } icon: {
-                    Image(systemName: iCloudBackup ? "checkmark.icloud.fill" : "iphone")
-                        .foregroundStyle(iCloudBackup ? Color.kenniCyan : Color.kenniAmber)
-                }
-                Spacer()
-            }
-            Toggle(L("iCloud Keychain backup"), isOn: Binding(
-                get: { iCloudBackup },
-                set: { enabled in
-                    Task {
-                        guard await lock.authenticate(reason: L("Confirm to change the backup")) else { return }
-                        iCloudBackup = enabled
-                        identityStore.setICloudBackupForActive(enabled)
-                    }
-                }))
-                .tint(.kenniCyan)
-        } header: {
-            Text(L("Backup & sync"))
-        } footer: {
-            Text(iCloudBackup
-                 ? L("This identity syncs to your other devices through iCloud Keychain, end-to-end encrypted.")
-                 : L("Without iCloud, your written recovery phrase is the only way back into your identity."))
-        }
-    }
-
-    // MARK: Recovery phrase
-
-    private var phraseSection: some View {
-        Section(L("Recovery phrase")) {
-            if let words = revealedPhrase {
-                Text(words.joined(separator: "  "))
-                    .font(.system(.body, design: .monospaced, weight: .semibold))
-                    .textSelection(.disabled)
-                Button(L("Hide")) { revealedPhrase = nil }
-            } else {
-                Button {
-                    Task { await reveal() }
-                } label: {
-                    Label(L("Show recovery phrase"), systemImage: "eye.fill")
-                }
             }
         }
     }
 
-    // MARK: Feedback
-
-    private var feedbackSection: some View {
-        Section(L("Feedback")) {
-            Link(destination: featureRequestURL) {
-                Label(L("Request a feature"), systemImage: "lightbulb")
-            }
-            Link(destination: benavoURL) {
-                HStack {
-                    Label(L("More apps by benavo"), systemImage: "square.grid.2x2")
-                    Spacer()
-                    Image(systemName: "arrow.up.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
+    // MARK: About
 
     private var aboutSection: some View {
-        Section(L("About")) {
-            LabeledContent(L("Version"),
-                           value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")
+        section(L("About")) {
+            link(L("Privacy and how it works"), privacyURL)
+            link(L("Suggest something"), featureRequestURL)
+            link(L("More apps by benavo"), benavoURL)
+            row(L("Version"), Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 .contentShape(Rectangle())
-                .onTapGesture { revealDebugIfTappedEnough() }
-            Link(destination: URL(string: "https://benavo.ch/apps/kenni")!) {
-                Label(L("Privacy & how it works"), systemImage: "hand.raised")
+                // Seven taps reveal the hidden diagnostics.
+                .onTapGesture { versionTaps += 1 }
+                .sensoryFeedback(.success, trigger: versionTaps) { _, taps in taps == 7 }
+            if versionTaps >= 7 {
+                NavigationLink { DebugInfoView() } label: { Text(verbatim: "Debug info") }
             }
-            if debugUnlocked {
-                NavigationLink {
-                    DebugInfoView()
-                } label: {
-                    Label("Debug info", systemImage: "ladybug")
-                }
-            }
-        }
-    }
-
-    /// Seven taps on the Version row reveals the hidden diagnostics link.
-    private func revealDebugIfTappedEnough() {
-        guard !debugUnlocked else { return }
-        versionTaps += 1
-        if versionTaps >= 7 {
-            debugUnlocked = true
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
     }
 
     private var resetSection: some View {
-        Section {
-            Button(role: .destructive) {
+        section(nil) {
+            Button {
                 Task {
-                    if await lock.authenticate(reason: L("Confirm to reset KENNI")) {
-                        showReset = true
-                    }
+                    if await lock.authenticate(reason: L("Confirm to start over")) { showReset = true }
                 }
             } label: {
-                Label(L("Reset app"), systemImage: "arrow.counterclockwise")
+                Text(L("Start over")).foregroundStyle(Color.kenniDanger)
             }
-        } footer: {
-            Text(L("Start over — either keep your keys for later or wipe everything."))
         }
     }
 
-    private func reveal() async {
-        // Always asks again, whatever the lock method: these words are the identity.
-        if await lock.authenticate(reason: L("Show recovery phrase")) {
-            revealedPhrase = identityStore.identity?.mnemonic
+    // MARK: Building blocks
+
+    private func section(_ title: String?, footer: String? = nil,
+                         @ViewBuilder content: () -> some View) -> some View {
+        Section {
+            content()
+                .font(.kenni(18, .semibold))
+                .foregroundStyle(Color.kenniInk)
+                .tint(PersonColor.own.base)
+                .padding(.vertical, 5)
+                .listRowBackground(Color.kenniFill)
+        } header: {
+            if let title {
+                Text(title)
+                    .font(.kenni(19, .heavy))
+                    .foregroundStyle(Color.kenniInk)
+                    .textCase(nil)
+            }
+        } footer: {
+            if let footer {
+                Text(footer).font(.kenni(15)).foregroundStyle(Color.kenniSecondary)
+            }
+        }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        LabeledContent {
+            Text(value).font(.kenni(18)).foregroundStyle(Color.kenniSecondary)
+        } label: {
+            Text(label)
+        }
+    }
+
+    private func quiet(_ text: String) -> some View {
+        Text(text)
+            .font(.kenni(15))
+            .foregroundStyle(Color.kenniSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func button(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).underline() }
+    }
+
+    private func link(_ title: String, _ url: URL) -> some View {
+        Link(destination: url) {
+            HStack {
+                Text(title)
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color.kenniSecondary)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }
 
 /// Small sheet to set or change the 6-digit KENNI PIN.
 struct SetPINSheet: View {
-    let onSet: (String) -> Void
+    let onSet: (String) throws -> Void
     @Environment(\.dismiss) private var dismiss
-
-    @State private var pin = ""
-    @State private var repeatPin = ""
-    @State private var error: String?
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                OnboardingHeader(
-                    systemImage: "number",
-                    title: L("Choose a 6-digit PIN"),
-                    subtitle: L("KENNI locks itself and asks again before anything is signed in your name."))
-
-                GradientBorderCard {
-                    VStack(spacing: 12) {
-                        SecureField(L("Choose a 6-digit PIN"), text: $pin)
-                            .keyboardType(.numberPad)
-                            .textFieldStyle(.roundedBorder)
-                        SecureField(L("Repeat the PIN"), text: $repeatPin)
-                            .keyboardType(.numberPad)
-                            .textFieldStyle(.roundedBorder)
-                        if let error {
-                            Text(error).font(.footnote).foregroundStyle(Color.kenniCoral)
-                        }
-                    }
+            ScrollView {
+                NewPINForm { pin in
+                    try onSet(pin)
+                    dismiss()
                 }
-
-                Spacer()
-                Button(L("Set PIN")) { save() }
-                    .buttonStyle(KenniPrimaryButtonStyle(isEnabled: pin.count == 6))
-                    .disabled(pin.count != 6)
+                .padding(20)
             }
-            .padding(24)
-            .background(Color.kenniBackground)
+            .kenniPage(L("Choose a 6-digit PIN"))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(L("Cancel")) { dismiss() }
                 }
             }
         }
-    }
-
-    private func save() {
-        guard pin.count == 6, pin.allSatisfy(\.isNumber) else {
-            error = L("The PIN must be exactly 6 digits.")
-            return
-        }
-        guard pin == repeatPin else {
-            error = L("The PINs don't match.")
-            return
-        }
-        onSet(pin)
-        dismiss()
     }
 }

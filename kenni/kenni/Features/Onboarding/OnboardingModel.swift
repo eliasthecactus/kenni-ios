@@ -3,8 +3,7 @@ import Observation
 
 enum OnboardingStep: Hashable {
     case story
-    case choice
-    case icloudBackup
+    case backup
     case phrase
     case confirmPhrase
     case restore
@@ -14,24 +13,30 @@ enum OnboardingStep: Hashable {
     case done
 }
 
-/// Drives the onboarding NavigationStack. The iCloud decision is made *before*
+/// Drives the onboarding NavigationStack. The backup choice is made *before*
 /// any key is written, so nothing ever syncs without asking:
-/// new:     story → choice → iCloud → phrase → confirm → lock → profile → notifications → done
-/// restore: story → choice → restore → iCloud → lock → profile → notifications → done
+/// new:     story → backup → phrase → confirm → lock → profile → notifications → done
+/// restore: restore → backup → lock → profile → notifications → done
 @Observable
 final class OnboardingModel {
     var path: [OnboardingStep] = []
     var draft: KenniIdentity?
+    /// The key, in the user's own iCloud Keychain.
     var iCloudBackup = true
+    /// The contacts, encrypted, on the KENNI server.
+    var contactBackup = true
     var isRestore = false
     var name = ""
 
     func startNew() {
-        guard let identity = try? KenniIdentity.generate() else { return }
-        draft = identity
+        // Going back and forth must not swap a phrase that's already on paper.
+        if isRestore || draft == nil {
+            guard let identity = try? KenniIdentity.generate() else { return }
+            draft = identity
+            iCloudBackup = true
+        }
         isRestore = false
-        iCloudBackup = true
-        path.append(.icloudBackup)
+        path.append(.backup)
     }
 
     func startRestore() {
@@ -43,11 +48,11 @@ final class OnboardingModel {
         draft = identity
         if let record { name = record.name }
         iCloudBackup = fromICloud || SeedVault.isICloudEnabled(id: identity.idString)
-        path.append(.icloudBackup)
+        path.append(.backup)
     }
 
-    /// iCloud choice made — new users still need to see their phrase; returning
-    /// users go straight to setting up the lock.
+    /// New users still need to see their phrase; returning users go straight to
+    /// setting up the lock.
     func backupChosen() {
         path.append(isRestore ? .lockSetup : .phrase)
     }

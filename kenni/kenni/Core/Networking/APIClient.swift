@@ -96,11 +96,18 @@ struct APIClient {
 
     // MARK: Endpoints
 
-    func registerDevice(apnsToken: String) async throws {
-        _ = try await send("POST", "/v1/devices", body: [
-            "apnsToken": apnsToken,
-            "apnsEnvironment": APNSEnvironment.current,
-        ])
+    /// `contactTokens` are hashes of the tokens our contacts present (see
+    /// `ContactToken`). With `contactsOnly` the relay turns everyone else away.
+    func registerDevice(apnsToken: String, contactTokens: [String], contactsOnly: Bool) async throws {
+        struct Body: Encodable {
+            let apnsToken: String
+            let apnsEnvironment: String
+            let contactTokens: [String]
+            let contactsOnly: Bool
+        }
+        _ = try await send("POST", "/v1/devices", body: Body(
+            apnsToken: apnsToken, apnsEnvironment: APNSEnvironment.current,
+            contactTokens: contactTokens, contactsOnly: contactsOnly))
     }
 
     /// Stops pushes to this installation for this key.
@@ -110,19 +117,21 @@ struct APIClient {
 
     /// Erases everything the relay holds for this key (all devices, backup, blocks).
     func eraseEverything() async throws {
-        _ = try await send("DELETE", "/v1/me", body: nil)
+        _ = try await send("DELETE", "/v1/me")
     }
 
     func block(key: Data) async throws {
         _ = try await send("POST", "/v1/blocks", body: ["key": key.base64URLEncodedString()])
     }
 
-    func sendVerifyRequest(_ envelope: VerifyRequestEnvelope, activityToken: String? = nil) async throws {
+    func sendVerifyRequest(_ envelope: VerifyRequestEnvelope, contactToken: Data?,
+                           activityToken: String? = nil) async throws {
         var body = [
             "requestID": envelope.reqID,
             "to": envelope.to.base64URLEncodedString(),
             "payload": envelope.payloadString,
         ]
+        body["contactToken"] = contactToken?.base64URLEncodedString()
         if let activityToken {
             body["activityToken"] = activityToken
             body["activityEnvironment"] = APNSEnvironment.current
@@ -136,12 +145,11 @@ struct APIClient {
     }
 
     func status(reqID: String) async throws -> VerifyStatus {
-        try decode(try await send("GET", "/v1/verify/requests/\(reqID)", body: nil))
+        try decode(try await send("GET", "/v1/verify/requests/\(reqID)"))
     }
 
     func outboundVerification(id: UUID) async throws -> OutboundVerification {
-        try decode(try await send("GET", "/v1/outbound-verifications/\(id.uuidString)",
-                                        body: nil))
+        try decode(try await send("GET", "/v1/outbound-verifications/\(id.uuidString)"))
     }
 
     func answerOutbound(id: UUID, confirmed: Bool) async throws {
@@ -149,31 +157,61 @@ struct APIClient {
                            body: ["answer": confirmed ? "confirmed" : "rejected"])
     }
 
-    func sendFamilyAlert(id: UUID, to: Data, payload: String) async throws {
-        _ = try await send("POST", "/v1/alerts", body: [
+    func sendFamilyAlert(id: UUID, to: Data, payload: String, contactToken: Data?) async throws {
+        var body = [
             "alertID": id.uuidString,
             "to": to.base64URLEncodedString(),
             "payload": payload,
-        ])
+        ]
+        body["contactToken"] = contactToken?.base64URLEncodedString()
+        _ = try await send("POST", "/v1/alerts", body: body)
     }
 
     func familyAlert(id: UUID) async throws -> FamilyAlert {
-        try decode(try await send("GET", "/v1/alerts/\(id.uuidString)", body: nil))
+        try decode(try await send("GET", "/v1/alerts/\(id.uuidString)"))
+    }
+
+    // MARK: Encrypted contact backup
+
+    private struct Backup: Codable { let blob: String }
+
+    func storeBackup(_ blob: String) async throws {
+        _ = try await send("PUT", "/v1/backup", body: Backup(blob: blob))
+    }
+
+    /// Nil when the relay holds no backup for this key.
+    func loadBackup() async throws -> String? {
+        do {
+            let backup: Backup = try decode(try await send("GET", "/v1/backup"))
+            return backup.blob
+        } catch APIError.http(404, _) {
+            return nil
+        }
+    }
+
+    func deleteBackup() async throws {
+        _ = try await send("DELETE", "/v1/backup")
     }
 
     // MARK: Plumbing
 
-    private func send(_ method: String, _ path: String,
-                      body: [String: String]?) async throws -> Data {
-        let bodyData = try body.map { try JSONEncoder().encode($0) } ?? Data()
+    private func send(_ method: String, _ path: String) async throws -> Data {
+        try await send(method, path, bodyData: nil)
+    }
+
+    private func send(_ method: String, _ path: String, body: some Encodable) async throws -> Data {
+        try await send(method, path, bodyData: try JSONEncoder().encode(body))
+    }
+
+    private func send(_ method: String, _ path: String, bodyData: Data?) async throws -> Data {
         var request = URLRequest(url: Self.baseURL.appending(path: path))
         request.httpMethod = method
-        if body != nil {
+        if let bodyData {
             request.httpBody = bodyData
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         request.setValue(identity.idString, forHTTPHeaderField: "X-Kenni-Id")
-        try RequestSigner.sign(&request, context: "api", path: path, body: bodyData,
+        try RequestSigner.sign(&request, context: "api", path: path, body: bodyData ?? Data(),
                                headerPrefix: "X-Kenni") {
             try identity.signingKey.signature(for: $0)
         }

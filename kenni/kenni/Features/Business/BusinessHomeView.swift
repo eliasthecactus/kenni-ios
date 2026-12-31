@@ -1,10 +1,11 @@
 import SwiftUI
 
+/// The whole app on a company phone: prove to a customer that it's really you.
 struct BusinessHomeView: View {
     @Environment(BusinessCredentialStore.self) private var businessStore
     @Environment(AppLockManager.self) private var lock
     @Environment(\.scenePhase) private var scenePhase
-    @State private var showConfirmation = false
+    @State private var showPIN = false
     @State private var showOutbound = false
     @State private var editingAgent = false
     @State private var agentDraft = ""
@@ -12,172 +13,107 @@ struct BusinessHomeView: View {
     @State private var confirmLogout = false
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let installation = businessStore.installation {
+        InkScreen {
+            if let installation = businessStore.installation {
+                VStack(alignment: .leading, spacing: 16) {
                     switch installation.status {
-                    case .revoked: revokedView(installation)
-                    case .suspended: suspendedView(installation)
-                    case .active: activeView(installation)
+                    case .active: active(installation)
+                    case .suspended: suspended(installation)
+                    case .revoked: revoked(installation)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.kenniBackground)
-            .navigationTitle(L("Business mode"))
         }
-        .tint(.kenniBlue)
-        .sheet(isPresented: $showConfirmation) {
-            BusinessConfirmCustomerView()
-        }
-        .sheet(isPresented: $showOutbound) {
-            OutboundSendView()
-        }
-        .alert(L("Who is using this device?"), isPresented: $editingAgent) {
+        .fullScreenCover(isPresented: $showPIN) { BusinessPINView() }
+        .fullScreenCover(isPresented: $showOutbound) { OutboundSendView() }
+        .alert(L("Who is using this phone?"), isPresented: $editingAgent) {
             TextField(L("Your name"), text: $agentDraft)
             Button(L("Save")) { Task { await saveAgent() } }
             Button(L("Cancel"), role: .cancel) {}
         } message: {
-            Text(L("Customers see this name next to your business when they check your PIN."))
+            Text(L("Customers see this name next to your company."))
         }
         .task { await businessStore.refreshStatus() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await businessStore.refreshStatus() } }
         }
-        .confirmationDialog(L("Log out this business device?"),
+        .confirmationDialog(L("Log out this company phone?"),
                             isPresented: $confirmLogout, titleVisibility: .visible) {
             Button(L("Log out"), role: .destructive) { businessStore.logout() }
             Button(L("Cancel"), role: .cancel) {}
         } message: {
-            Text(L("The device credential will be deleted. A new admin invitation is required to enroll it again."))
+            Text(L("Its key will be deleted. To set it up again you need a new link from an administrator."))
         }
     }
 
-    private func activeView(_ installation: BusinessInstallation) -> some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                BusinessLogo(business: installation.business)
-                    .padding(.top, 28)
-                VStack(spacing: 8) {
-                    Label(L("Active business device"), systemImage: "checkmark.seal.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(KenniGradient.cool)
-                    Text(installation.business.name)
-                        .font(.largeTitle.bold())
-                        .multilineTextAlignment(.center)
-                    Text(installation.deviceLabel)
-                        .foregroundStyle(.secondary)
-                }
-
-                Button {
-                    agentDraft = installation.agentName ?? ""
-                    Task {
-                        if await lock.authenticate(reason: L("Confirm to change the representative")) {
-                            editingAgent = true
-                        }
-                    }
-                } label: {
-                    HStack {
-                        Label(installation.agentName ?? L("Set your name"),
-                              systemImage: "person.crop.circle.badge.checkmark")
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Text(L("Representative"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(14)
-                    .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .buttonStyle(.plain)
-                if let agentError {
-                    Text(agentError).font(.footnote).foregroundStyle(Color.kenniCoral)
-                }
-
-                GradientBorderCard {
-                    VStack(spacing: 14) {
-                        Label(L("The customer calls you"), systemImage: "person.text.rectangle.fill")
-                            .font(.headline)
-                        Text(L("Create a one-time PIN and give it to the customer. You'll see the moment they use it."))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Button {
-                            showConfirmation = true
-                        } label: {
-                            Label(L("Create verification PIN"), systemImage: "number.square.fill")
-                        }
-                        .buttonStyle(KenniPrimaryButtonStyle())
+    @ViewBuilder
+    private func active(_ installation: BusinessInstallation) -> some View {
+        BusinessLogo(business: installation.business).padding(.top, 12)
+        Text(installation.business.name).kenniHeading(44)
+        VStack(spacing: 0) {
+            Button {
+                agentDraft = installation.agentName ?? ""
+                Task {
+                    if await lock.authenticate(reason: L("Confirm to change the representative")) {
+                        editingAgent = true
                     }
                 }
-
-                GradientBorderCard {
-                    VStack(spacing: 14) {
-                        Label(L("You contact the customer"), systemImage: "phone.arrow.up.right.fill")
-                            .font(.headline)
-                        Text(L("Ask for their KENNI ID. Their phone then shows that it's really your business contacting them."))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Button {
-                            showOutbound = true
-                        } label: {
-                            Label(L("Confirm to a customer"), systemImage: "checkmark.shield.fill")
-                        }
-                        .buttonStyle(KenniSecondaryButtonStyle())
+            } label: {
+                InkFact(L("Customers see"), installation.agentName ?? L("Set your name"))
+                    .overlay(alignment: .trailing) {
+                        Image(systemName: "pencil").font(.system(size: 17, weight: .bold))
                     }
-                }
-
-                Button(L("Log out business device")) { confirmLogout = true }
-                    .buttonStyle(KenniSecondaryButtonStyle(foreground: .kenniCoral))
             }
-            .padding(24)
+            .buttonStyle(.plain)
+            InkFact(L("This phone"), installation.deviceLabel)
         }
+        if let agentError {
+            Text(agentError).font(.kenni(17, .semibold))
+        }
+        Spacer(minLength: 16)
+        action(L("The customer called you"), L("Give them a one-time PIN. You'll see the moment they use it."),
+               button: L("Create a PIN")) { showPIN = true }
+        action(L("You're calling the customer"), L("Ask for their KENNI ID. Their phone then shows that it's really you."),
+               button: L("Show them it's us")) { showOutbound = true }
+        Button(L("Log out this phone")) { confirmLogout = true }
+            .buttonStyle(.kenni(.plain(.white), height: 48))
     }
 
-    private func suspendedView(_ installation: BusinessInstallation) -> some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: "pause.circle.fill")
-                .font(.system(size: 76, weight: .semibold))
-                .foregroundStyle(Color.kenniAmber)
-                .accessibilityHidden(true)
-            Text(L("%@ is paused", installation.business.name))
-                .font(.title.bold())
-                .multilineTextAlignment(.center)
-            Text(L("KENNI has temporarily suspended this business. The device stays enrolled and works again as soon as the business is reactivated."))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Spacer()
-            Button(L("Check again")) { Task { await businessStore.refreshStatus() } }
-                .buttonStyle(KenniPrimaryButtonStyle())
+    private func action(_ title: String, _ text: String, button: String,
+                        perform: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.kenni(21, .heavy))
+            Text(text).kenniBody(17).foregroundStyle(InkFact.quiet)
+            Button(button, action: perform)
+                .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed)))
         }
-        .padding(24)
+        .padding(18)
+        .background(Color(hex: 0x2B2932), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
-    private func revokedView(_ installation: BusinessInstallation) -> some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: "xmark.shield.fill")
-                .font(.system(size: 76, weight: .semibold))
-                .foregroundStyle(Color.kenniCoral)
-                .accessibilityHidden(true)
-            Text(L("This business device was revoked"))
-                .font(.title.bold())
-                .multilineTextAlignment(.center)
-            Text(L("It can no longer create confirmations for %@.", installation.business.name))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            if let revokedAt = installation.revokedAt {
-                Text(L("Revoked %@", revokedAt.formatted(date: .abbreviated, time: .shortened)))
-                    .font(.footnote)
-                    .foregroundStyle(.tertiary)
-            }
-            Spacer()
-            Button(L("Log out")) { confirmLogout = true }
-                .buttonStyle(KenniPrimaryButtonStyle(fill: .kenniCoral, foreground: .white))
+    @ViewBuilder
+    private func suspended(_ installation: BusinessInstallation) -> some View {
+        BusinessLogo(business: installation.business).padding(.top, 12)
+        Text(L("%@ is paused", installation.business.name)).kenniHeading(44)
+        Text(L("KENNI has paused this company for now. This phone stays set up and works again as soon as the pause ends."))
+            .kenniBody(20)
+        Spacer(minLength: 20)
+        Button(L("Check again")) { Task { await businessStore.refreshStatus() } }
+            .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed)))
+    }
+
+    @ViewBuilder
+    private func revoked(_ installation: BusinessInstallation) -> some View {
+        Text(L("This phone was switched off")).kenniHeading(44).padding(.top, 24)
+        Text(L("It can no longer confirm anything for %@.", installation.business.name)).kenniBody(20)
+        if let revokedAt = installation.revokedAt {
+            Text("\(DateText.day(revokedAt)), \(DateText.time(revokedAt))")
+                .kenniBody(17)
+                .foregroundStyle(InkFact.quiet)
         }
-        .padding(24)
+        Spacer(minLength: 20)
+        Button(L("Log out")) { confirmLogout = true }
+            .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed)))
     }
 
     private func saveAgent() async {
@@ -190,30 +126,8 @@ struct BusinessHomeView: View {
     }
 }
 
-struct BusinessLogo: View {
-    let business: BusinessProfile
-
-    var body: some View {
-        AsyncImage(url: business.logoURL) { phase in
-            if case .success(let image) = phase {
-                image.resizable().scaledToFit()
-            } else {
-                Image(systemName: "building.2.fill")
-                    .resizable().scaledToFit().padding(24)
-                    .foregroundStyle(KenniGradient.cool)
-            }
-        }
-        .frame(width: 112, height: 112)
-        .background(Color.kenniCard,
-                    in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .strokeBorder(KenniGradient.cool.opacity(0.6), lineWidth: 1.5))
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .accessibilityLabel(Text(L("%@ logo", business.name)))
-    }
-}
-
-private struct BusinessConfirmCustomerView: View {
+/// A one-time PIN to read to a customer, and a sign when they've used it.
+private struct BusinessPINView: View {
     @Environment(BusinessCredentialStore.self) private var businessStore
     @Environment(AppLockManager.self) private var lock
     @Environment(\.dismiss) private var dismiss
@@ -223,138 +137,110 @@ private struct BusinessConfirmCustomerView: View {
     @State private var isWorking = false
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 24) {
-                if let redeemedAt {
+        InkScreen {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    BackButton(fill: .white, foreground: .kenniInkFixed, isClose: true)
                     Spacer()
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 80, weight: .semibold))
-                        .foregroundStyle(KenniGradient.cool)
-                        .bounceOnAppear()
-                        .accessibilityHidden(true)
-                    Text(L("The customer checked your PIN"))
-                        .font(.title2.bold())
-                        .multilineTextAlignment(.center)
-                    Text(L("Used at %@. If the person you're talking to didn't just do that, someone else has your PIN — end the call.",
-                           redeemedAt.formatted(date: .omitted, time: .standard)))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Spacer()
-                    Button(L("Done")) { dismiss() }
-                        .buttonStyle(KenniPrimaryButtonStyle())
-                } else if let issuedPIN {
-                    OnboardingHeader(
-                        systemImage: "number.square.fill",
-                        title: L("Give this PIN to the customer"),
-                        subtitle: L("The customer enters it in KENNI to see your verified business profile."),
-                        gradient: KenniGradient.cool)
-
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let seconds = max(
-                            0, issuedPIN.expiresAt - Int(context.date.timeIntervalSince1970))
-                        VStack(spacing: 14) {
-                            Text(formatted(issuedPIN.pin))
-                                .font(.system(.largeTitle, design: .monospaced, weight: .bold))
-                                .tracking(5)
-                                .minimumScaleFactor(0.7)
-                                .lineLimit(1)
-                                .textSelection(.enabled)
-                                .accessibilityLabel(Text(issuedPIN.pin.map(String.init).joined(separator: ", ")))
-                            if seconds > 0 {
-                                Label(L("%@ seconds remaining", String(seconds)),
-                                      systemImage: "timer")
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                Label(L("This PIN has expired."),
-                                      systemImage: "exclamationmark.circle.fill")
-                                    .foregroundStyle(Color.kenniCoral)
-                            }
-                        }
-                    }
-
-                    Text(L("The PIN works once. Creating a new PIN immediately invalidates this one."))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-
-                    Button {
-                        Task { await issuePIN() }
-                    } label: {
-                        if isWorking { ProgressView().tint(.kenniInk) }
-                        else { Text(L("Create new PIN")) }
-                    }
-                    .buttonStyle(KenniSecondaryButtonStyle())
-                    .disabled(isWorking)
-                } else if isWorking {
-                    Spacer()
-                    ProgressView()
-                    Text(L("Creating verification PIN…"))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                } else {
-                    Spacer()
-                    Image(systemName: "number.square.fill")
-                        .font(.system(size: 72, weight: .semibold))
-                        .foregroundStyle(KenniGradient.cool)
-                        .accessibilityHidden(true)
-                    Text(L("Could not create a verification PIN"))
-                        .font(.title2.bold())
-                        .multilineTextAlignment(.center)
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    Spacer()
-                    Button(L("Try again")) { Task { await issuePIN() } }
-                        .buttonStyle(KenniPrimaryButtonStyle())
                 }
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.kenniBackground)
-            .navigationTitle(L("Verify business"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("Done")) { dismiss() }
+                if let redeemedAt {
+                    redeemed(at: redeemedAt)
+                } else if let issuedPIN {
+                    issued(issuedPIN)
+                } else if let errorMessage {
+                    Text(L("No PIN this time")).kenniHeading(42).padding(.top, 24)
+                    Text(errorMessage).kenniBody(20)
+                    Spacer(minLength: 20)
+                    Button(L("Try again")) { Task { await issuePIN() } }
+                        .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed)))
+                } else {
+                    ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 160)
+                    Spacer()
                 }
             }
         }
-        .tint(.kenniBlue)
         .task {
-            if issuedPIN == nil, errorMessage == nil {
-                await issuePIN()
-            }
+            if issuedPIN == nil, errorMessage == nil { await issuePIN() }
         }
         .task(id: issuedPIN) { await watchRedemption() }
+        .sensoryFeedback(.success, trigger: redeemedAt) { _, new in new != nil }
     }
 
-    @MainActor
+    @ViewBuilder
+    private func issued(_ pin: IssuedBusinessPIN) -> some View {
+        Text(L("Read this to the customer")).kenniHeading(42)
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let seconds = max(0, pin.expiresAt - Int(context.date.timeIntervalSince1970))
+            VStack(alignment: .leading, spacing: 14) {
+                Text(CodeFormat.grouped(pin.pin))
+                    .font(.kenniMono(60))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .foregroundStyle(Color.kenniInkFixed)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .opacity(seconds > 0 ? 1 : 0.35)
+                    .accessibilityLabel(Text(pin.pin.map(String.init).joined(separator: ", ")))
+                Text(seconds > 0 ? L("%d seconds left", seconds) : L("This PIN has expired."))
+                    .font(.kenni(20, .heavy))
+                    .monospacedDigit()
+            }
+        }
+        Text(L("They type it into KENNI and see your company. It works once.")).kenniBody(19)
+        Spacer(minLength: 20)
+        Button { Task { await issuePIN() } } label: {
+            if isWorking { ProgressView().tint(.white) } else { Text(L("New PIN")) }
+        }
+        .buttonStyle(.kenni(.outlined(.white)))
+        .disabled(isWorking)
+    }
+
+    @ViewBuilder
+    private func redeemed(at date: Date) -> some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 52, weight: .bold))
+            .foregroundStyle(Color.kenniInkFixed)
+            .frame(width: 112, height: 112)
+            .background(.white, in: Circle())
+            .padding(.vertical, 24)
+            .accessibilityHidden(true)
+        Text(L("The customer knows it's you")).kenniHeading(46)
+        Text(L("The PIN was used at %@. If the person you're talking to didn't just do that, someone else has it. End the call.",
+               DateText.time(date)))
+            .kenniBody(20)
+        Spacer(minLength: 20)
+        Button(L("Done")) { dismiss() }
+            .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed)))
+    }
+
     private func issuePIN() async {
         guard !isWorking else { return }
         isWorking = true
         errorMessage = nil
         defer { isWorking = false }
-        guard await lock.authenticate(reason: L("Confirm that you represent the business")) else {
-            errorMessage = L("Confirmation cancelled.")
+        guard await lock.authenticate(reason: L("Confirm that you represent the company")) else {
+            if issuedPIN == nil { errorMessage = L("You need to confirm that you represent the company.") }
             return
         }
         guard let client = businessStore.installation?.client else {
-            errorMessage = L("This business device is no longer active.")
+            errorMessage = L("This phone was switched off.")
             return
         }
         do {
             redeemedAt = nil
             issuedPIN = try await client.issueVerificationPIN()
-        } catch APIError.http(410, _) {
-            await businessStore.refreshStatus()
-            errorMessage = L("This business device has been revoked.")
-        } catch APIError.http(403, _) {
-            await businessStore.refreshStatus()
-            errorMessage = L("This business is currently suspended.")
         } catch {
-            errorMessage = L("Could not create a verification PIN. Check your connection.")
+            issuedPIN = nil
+            switch (error as? APIError)?.statusCode {
+            case 410:
+                await businessStore.refreshStatus()
+                errorMessage = L("This phone was switched off.")
+            case 403:
+                await businessStore.refreshStatus()
+                errorMessage = L("Your company is paused right now.")
+            default:
+                errorMessage = L("Check your connection and try again.")
+            }
         }
     }
 
@@ -370,14 +256,9 @@ private struct BusinessConfirmCustomerView: View {
             }
         }
     }
-
-    private func formatted(_ pin: String) -> String {
-        guard pin.count == 6 else { return pin }
-        return "\(pin.prefix(3)) \(pin.suffix(3))"
-    }
 }
 
-/// Business → customer: "this is really us contacting you".
+/// Company to customer: "this is really us contacting you".
 private struct OutboundSendView: View {
     @Environment(BusinessCredentialStore.self) private var businessStore
     @Environment(AppLockManager.self) private var lock
@@ -392,99 +273,94 @@ private struct OutboundSendView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 22) {
-                if let sent {
-                    statusView(sent)
-                } else {
-                    OnboardingHeader(
-                        systemImage: "phone.arrow.up.right.fill",
-                        title: L("Confirm to a customer"),
-                        subtitle: L("The customer finds their KENNI ID in KENNI → Settings. Their phone will show your business and your name."),
-                        gradient: KenniGradient.cool)
-                    TextField("XXXX-XXXX-XXXX", text: $customerID)
-                        .font(.system(.title2, design: .monospaced, weight: .bold))
-                        .multilineTextAlignment(.center)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .padding(14)
-                        .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 14))
-                        .accessibilityLabel(Text(L("Customer's KENNI ID")))
-                    if let errorMessage {
-                        Text(errorMessage).font(.footnote).foregroundStyle(Color.kenniCoral)
-                    }
+        InkScreen {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    BackButton(fill: .white, foreground: .kenniInkFixed, isClose: true)
                     Spacer()
-                    Button {
-                        Task { await send() }
-                    } label: {
-                        if isWorking { ProgressView().tint(.kenniInk) } else { Text(L("Send confirmation")) }
-                    }
-                    .buttonStyle(KenniPrimaryButtonStyle(isEnabled: normalized.count >= 12 && !isWorking))
-                    .disabled(normalized.count < 12 || isWorking)
                 }
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.kenniBackground)
-            .navigationTitle(L("Confirm to a customer"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button(L("Done")) { dismiss() } }
+                if let sent { result(sent) } else { form }
             }
         }
-        .tint(.kenniBlue)
         .task(id: sent?.id) { await watch() }
+        .sensoryFeedback(trigger: sent?.status) { _, new in
+            switch new {
+            case "confirmed": .success
+            case "rejected": .error
+            case "expired": .warning
+            default: nil
+            }
+        }
     }
 
     @ViewBuilder
-    private func statusView(_ status: OutboundStatus) -> some View {
-        Spacer()
-        switch status.status {
-        case "confirmed":
-            resultIcon("checkmark.seal.fill", AnyShapeStyle(KenniGradient.cool))
-            Text(L("The customer confirmed")).font(.title2.bold())
-            Text(L("They see that it's really your business contacting them."))
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-        case "rejected":
-            resultIcon("exclamationmark.octagon.fill", AnyShapeStyle(Color.kenniCoral))
-            Text(L("The customer doesn't know this contact")).font(.title2.bold())
-                .multilineTextAlignment(.center)
-            Text(L("Check that you have the right KENNI ID and that you are really talking to this customer."))
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-        case "expired":
-            resultIcon("clock.badge.xmark", AnyShapeStyle(Color.kenniAmber))
-            Text(L("No answer")).font(.title2.bold())
-        default:
-            ProgressView()
-            Text(L("Waiting for the customer to confirm on their phone…"))
-                .font(.headline).multilineTextAlignment(.center)
+    private var form: some View {
+        Text(L("Ask for the customer's KENNI ID")).kenniHeading(42)
+        Text(L("They find it in KENNI under Companies. Their phone then shows your company and your name.")).kenniBody(19)
+        TextField(L("Customer's KENNI ID"), text: $customerID,
+                  prompt: Text(verbatim: "XXXX-XXXX-XXXX").foregroundStyle(Color(hex: 0x8A8792)))
+            .font(.kenniMono(27))
+            .minimumScaleFactor(0.6)
+            .multilineTextAlignment(.center)
+            .textInputAutocapitalization(.characters)
+            .autocorrectionDisabled()
+            .foregroundStyle(Color.kenniInkFixed)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 76)
+            .background(.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .environment(\.colorScheme, .light)
+        if let errorMessage {
+            Text(errorMessage).kenniBody(18).bold()
         }
-        Spacer()
+        Spacer(minLength: 20)
+        Button { Task { await send() } } label: {
+            if isWorking { ProgressView().tint(.kenniInkFixed) } else { Text(L("Show them it's us")) }
+        }
+        .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed)))
+        .disabled(normalized.count < 12 || isWorking)
     }
 
-    private func resultIcon(_ name: String, _ style: AnyShapeStyle) -> some View {
-        Image(systemName: name)
-            .font(.system(size: 72, weight: .semibold))
-            .foregroundStyle(style)
-            .accessibilityHidden(true)
+    @ViewBuilder
+    private func result(_ status: OutboundStatus) -> some View {
+        let (title, text) = switch status.status {
+        case "confirmed":
+            (L("The customer knows it's you"), L("They confirmed on their phone that you're talking."))
+        case "rejected":
+            (L("They say they're not talking to you"),
+             L("Check the KENNI ID, and that you really have this customer on the line."))
+        case "expired":
+            (L("No answer"), L("The customer didn't react in time. You can send it again."))
+        default:
+            (L("Waiting for the customer"), L("Their phone is showing your company now."))
+        }
+        Text(title).kenniHeading(44).padding(.top, 40)
+        Text(text).kenniBody(20)
+        if status.status == "pending" { ProgressView().tint(.white).padding(.top, 8) }
+        Spacer(minLength: 20)
+        if status.status == "expired" || status.status == "rejected" {
+            Button(L("Try again")) { sent = nil }
+                .buttonStyle(.kenni(.outlined(.white)))
+        }
+        Button(L("Done")) { dismiss() }
+            .buttonStyle(.kenni(.filled(.white, text: .kenniInkFixed)))
     }
 
     private func send() async {
-        guard await lock.authenticate(reason: L("Confirm that you represent the business")),
-              let client = businessStore.installation?.client else { return }
+        guard !isWorking else { return }
         isWorking = true
         defer { isWorking = false }
+        guard await lock.authenticate(reason: L("Confirm that you represent the company")),
+              let client = businessStore.installation?.client else { return }
         do {
             sent = try await client.sendOutboundVerification(customerID: normalized)
             errorMessage = nil
-        } catch APIError.http(404, _) {
-            errorMessage = L("No KENNI user with this ID can be reached. Check the ID with the customer.")
-        } catch APIError.http(429, _) {
-            errorMessage = L("Too many confirmations. Wait a moment and try again.")
-        } catch APIError.http(403, _) {
-            errorMessage = L("This business is currently suspended.")
         } catch {
-            errorMessage = L("The confirmation couldn't be sent. Check your connection.")
+            errorMessage = switch (error as? APIError)?.statusCode {
+            case 404: L("Nobody with this KENNI ID can be reached. Check it with the customer.")
+            case 429: L("Too many at once. Wait a moment and try again.")
+            case 403: L("Your company is paused right now.")
+            default: L("That didn't work. Check your connection and try again.")
+            }
         }
     }
 
@@ -492,7 +368,7 @@ private struct OutboundSendView: View {
         guard let id = sent?.id, let client = businessStore.installation?.client else { return }
         while !Task.isCancelled, sent?.status == "pending" {
             try? await Task.sleep(for: .seconds(2))
-            if let status = try? await client.outboundStatus(id: id) { sent = status }
+            if let status = try? await client.outboundStatus(id: id), sent?.id == id { sent = status }
         }
     }
 }

@@ -63,7 +63,7 @@ struct IdentityTests {
         let entropy = try BIP39.generateEntropy()
         let a = try KenniIdentity(entropy: entropy)
         let b = try KenniIdentity(entropy: entropy)
-        #expect(a.signingKey.publicKey.rawRepresentation == b.signingKey.publicKey.rawRepresentation)
+        #expect(a.publicKey == b.publicKey)
         #expect(a.agreementKey.publicKey.rawRepresentation == b.agreementKey.publicKey.rawRepresentation)
         #expect(a.fingerprint == b.fingerprint)
         #expect(a.idString == b.idString)
@@ -84,8 +84,7 @@ struct IdentityTests {
         let original = try KenniIdentity.generate()
         let restored = try KenniIdentity(mnemonic: original.mnemonic)
         #expect(restored.fingerprint == original.fingerprint)
-        #expect(restored.signingKey.publicKey.rawRepresentation
-                == original.signingKey.publicKey.rawRepresentation)
+        #expect(restored.publicKey == original.publicKey)
     }
 
     @Test func fingerprintFormat() throws {
@@ -130,6 +129,7 @@ struct Base32Tests {
     }
 }
 
+@MainActor
 struct ExchangeTests {
     @Test func bundleRoundtripAndVerify() throws {
         let identity = try KenniIdentity.generate()
@@ -186,7 +186,7 @@ struct ExchangeTests {
         let decoded = VerifyResponse(qrString: response.qrString)
         #expect(decoded != nil)
         #expect(decoded?.isValid(challenge: challenge,
-                                 expectedKey: bob.signingKey.publicKey.rawRepresentation) == true)
+                                 expectedKey: bob.publicKey) == true)
     }
 
     @Test func challengeResponseRejectsImpostorAndReplay() throws {
@@ -196,25 +196,26 @@ struct ExchangeTests {
         // Impostor signs with her own key: must fail against Bob's stored key.
         let forged = try VerifyResponse.make(challenge: challenge, identity: mallory)
         #expect(!forged.isValid(challenge: challenge,
-                                expectedKey: bob.signingKey.publicKey.rawRepresentation))
+                                expectedKey: bob.publicKey))
         // Replay of an old response against a fresh challenge: must fail.
         let old = try VerifyResponse.make(challenge: challenge, identity: bob)
         let freshChallenge = try VerifyChallenge.make()
         #expect(!old.isValid(challenge: freshChallenge,
-                             expectedKey: bob.signingKey.publicKey.rawRepresentation))
+                             expectedKey: bob.publicKey))
     }
 }
 
+@MainActor
 struct VerifyFlowTests {
     @Test func requestEnvelopeRoundtripAndValidation() throws {
         let alice = try KenniIdentity.generate()
         let bob = try KenniIdentity.generate()
-        let bobKey = bob.signingKey.publicKey.rawRepresentation
-        let request = try VerifyRequestEnvelope.make(identity: alice, to: bobKey)
+        let bobKey = bob.publicKey
+        let request = try VerifyRequestEnvelope.make(identity: alice, to: bobKey, channel: .phone)
 
         let decoded = VerifyRequestEnvelope(payloadString: request.payloadString)
         #expect(decoded != nil)
-        #expect(decoded!.isValid(expectedFrom: alice.signingKey.publicKey.rawRepresentation))
+        #expect(decoded!.isValid(expectedFrom: alice.publicKey))
         // Claiming it came from someone else must fail.
         #expect(!decoded!.isValid(expectedFrom: bobKey))
     }
@@ -223,34 +224,34 @@ struct VerifyFlowTests {
         let alice = try KenniIdentity.generate()
         let bob = try KenniIdentity.generate()
         let mallory = try KenniIdentity.generate()
-        let bobKey = bob.signingKey.publicKey.rawRepresentation
-        let request = try VerifyRequestEnvelope.make(identity: alice, to: bobKey)
+        let bobKey = bob.publicKey
+        let request = try VerifyRequestEnvelope.make(identity: alice, to: bobKey, channel: .phone)
 
         let yes = try VerifyAnswerEnvelope.make(request: request, answer: true, identity: bob)
         let decoded = VerifyAnswerEnvelope(payloadString: yes.payloadString)
-        #expect(decoded?.isValid(request: request, responderKey: bobKey) == true)
+        #expect(decoded?.check(request: request, responderKey: bobKey, knowsNewFormat: false) == .bound)
         #expect(decoded?.answer == true)
 
         // Impostor's signature fails against Bob's stored key.
         let forged = try VerifyAnswerEnvelope.make(request: request, answer: true, identity: mallory)
-        #expect(!forged.isValid(request: request, responderKey: bobKey))
+        #expect(forged.check(request: request, responderKey: bobKey, knowsNewFormat: false) == .invalid)
 
         // An answer cannot be replayed against a different request.
-        let otherRequest = try VerifyRequestEnvelope.make(identity: alice, to: bobKey)
-        #expect(!yes.isValid(request: otherRequest, responderKey: bobKey))
+        let otherRequest = try VerifyRequestEnvelope.make(identity: alice, to: bobKey, channel: .phone)
+        #expect(yes.check(request: otherRequest, responderKey: bobKey, knowsNewFormat: false) == .invalid)
     }
 
     @Test func deniedAnswerKeepsItsMeaning() throws {
         let alice = try KenniIdentity.generate()
         let bob = try KenniIdentity.generate()
-        let bobKey = bob.signingKey.publicKey.rawRepresentation
-        let request = try VerifyRequestEnvelope.make(identity: alice, to: bobKey)
+        let bobKey = bob.publicKey
+        let request = try VerifyRequestEnvelope.make(identity: alice, to: bobKey, channel: .phone)
         let no = try VerifyAnswerEnvelope.make(request: request, answer: false, identity: bob)
         // Flipping the bit invalidates the signature.
         let flipped = VerifyAnswerEnvelope(reqID: no.reqID, nonce: no.nonce,
-                                           answer: true, ts: no.ts, sig: no.sig)
-        #expect(no.isValid(request: request, responderKey: bobKey))
-        #expect(!flipped.isValid(request: request, responderKey: bobKey))
+                                           answer: true, ts: no.ts, sig: no.sig, v: no.v)
+        #expect(no.check(request: request, responderKey: bobKey, knowsNewFormat: false) == .bound)
+        #expect(flipped.check(request: request, responderKey: bobKey, knowsNewFormat: false) == .invalid)
     }
 
     @Test func offlineCodesAreDeterministicAndDistinct() {
@@ -272,8 +273,8 @@ struct VerifyFlowTests {
         let bob = try KenniIdentity.generate()
         let secret = try Pairwise.secret(myAgreementKey: alice.agreementKey,
                                          theirAgreementKey: bob.agreementKey.publicKey.rawRepresentation)
-        let aliceKey = alice.signingKey.publicKey.rawRepresentation
-        let bobKey = bob.signingKey.publicKey.rawRepresentation
+        let aliceKey = alice.publicKey
+        let bobKey = bob.publicKey
         var reflected = 0
         for _ in 0..<200 {
             let challenge = OfflineCodes.randomChallenge()
@@ -297,11 +298,11 @@ struct VerifyFlowTests {
     @Test func staleRequestIsRejected() throws {
         let alice = try KenniIdentity.generate()
         let bob = try KenniIdentity.generate()
-        let bobKey = bob.signingKey.publicKey.rawRepresentation
+        let bobKey = bob.publicKey
         // Hand-build an envelope with a timestamp well outside the skew window.
         let old = Date().timeIntervalSince1970 - (VerifyRequestEnvelope.clockSkew + 60)
         let nonce = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
-        let from = alice.signingKey.publicKey.rawRepresentation
+        let from = alice.publicKey
         let message = Data("kenni/v1/verify-req".utf8) + Data("stale".utf8) + nonce + from + bobKey
             + Data(String(Int(old)).utf8)
         let sig = try alice.signingKey.signature(for: message)
@@ -311,6 +312,7 @@ struct VerifyFlowTests {
     }
 }
 
+@MainActor
 struct LinkTests {
     private func param(_ string: String) -> String? {
         URL(string: string).flatMap { RootView.exchangeBundleParam(from: $0) }

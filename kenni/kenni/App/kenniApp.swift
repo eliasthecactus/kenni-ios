@@ -5,16 +5,10 @@ import UIKit
 @main
 struct kenniApp: App {
     @UIApplicationDelegateAdaptor(PushManager.self) private var pushManager
-    @State private var identityStore: IdentityStore
-    @State private var appLock: AppLockManager
-    @State private var businessStore = BusinessCredentialStore()
-    @State private var router = AppRouter()
-    @State private var network = NetworkMonitor()
-
-    let sharedModelContainer: ModelContainer
+    private let environment: AppEnvironment
     /// Set when the on-disk store couldn't be opened; the app then runs on an
     /// empty in-memory store and shows a recovery screen instead of crashing.
-    let storeError: String?
+    private let storeError: String?
 
     init() {
         let schema = Schema([
@@ -22,71 +16,63 @@ struct kenniApp: App {
             Contact.self,
             VerificationRecord.self,
         ])
+        let container: ModelContainer
         do {
-            sharedModelContainer = try ModelContainer(
+            container = try ModelContainer(
                 for: schema,
                 configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)])
             storeError = nil
         } catch {
-            sharedModelContainer = try! ModelContainer(
+            container = try! ModelContainer(
                 for: schema,
                 configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
             storeError = String(describing: error)
         }
 
+        #if DEBUG
+        DemoMode.eraseIfAsked(container: container)
+        #endif
         let store = IdentityStore()
         let lock = AppLockManager()
+        let business = BusinessCredentialStore()
         #if DEBUG
         if DemoMode.isActive {
-            DemoMode.seed(identityStore: store, container: sharedModelContainer)
+            DemoMode.seed(identityStore: store, container: container)
             lock.isLocked = false
         }
         #endif
         if storeError == nil {
-            LegacyDataScrubber.run(container: sharedModelContainer)
+            LegacyDataScrubber.run(container: container)
+            ContactBook.assignMissingColors(in: container.mainContext)
         }
-        _identityStore = State(initialValue: store)
-        _appLock = State(initialValue: lock)
+        KenniTheme.applyToUIKit()
+        // Set up here and not in a view: a notification can start the app in the
+        // background, long before anything is on screen.
+        RelaySync.shared.configure(container: container) {
+            business.installation == nil ? store.identity : nil
+        }
+        PushManager.business = { business.installation }
+        environment = AppEnvironment(identityStore: store, lock: lock, businessStore: business,
+                                     network: NetworkMonitor(), container: container)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(storeError: storeError)
-                .environment(identityStore)
-                .environment(appLock)
-                .environment(businessStore)
-                .environment(router)
-                .environment(network)
-                .environment(LanguageStore.shared)
-                .environment(AppPreferences.shared)
-                .preferredColorScheme(.dark)
-                .onAppear {
-                    pushManager.router = router
-                    let container = sharedModelContainer
-                    pushManager.context = PushContext(
-                        identity: { identityStore.identity },
-                        business: { businessStore.installation },
-                        isContact: { key in
-                            let descriptor = FetchDescriptor<Contact>(
-                                predicate: #Predicate { $0.idKey == key })
-                            return ((try? container.mainContext.fetchCount(descriptor)) ?? 0) > 0
-                        },
-                        lockMethod: { appLock.method })
-                    pushManager.registerCategories()
+            RootView(storeError: storeError, environment: environment)
+                .onChange(of: environment.businessStore.installation) {
+                    pushManager.registerIfPossible()
                 }
-                .onChange(of: businessStore.installation) {
-                    pushManager.registerPendingTokenIfPossible()
+                .onChange(of: environment.identityStore.identity?.idString) {
+                    pushManager.registerIfPossible()
                 }
-                .onChange(of: identityStore.identity?.idString) {
-                    pushManager.registerPendingTokenIfPossible()
-                }
+                .modifier(environment)
         }
-        .modelContainer(sharedModelContainer)
     }
 }
 
 struct RootView: View {
     let storeError: String?
+    let environment: AppEnvironment
     @Environment(IdentityStore.self) private var identityStore
     @Environment(AppRouter.self) private var router
     @Environment(AppLockManager.self) private var lock
@@ -106,86 +92,53 @@ struct RootView: View {
             mainContent
             #endif
         }
-        .dynamicTypeSize(preferences.simpleMode ? .xxLarge ... .accessibility3 : .xSmall ... .accessibility5)
-        .pinPromptHost()
+        // Nothing opens on top of the lock: questions, links and alerts wait
+        // until KENNI is unlocked.
+        .modifier(IncomingWindow(environment: environment, isBehindLock: isBehindLock))
+        .modifier(AppLockWindow(environment: environment, isSetUp: isSetUp))
+        .modifier(PINPromptWindow(environment: environment))
         .onOpenURL { url in
             if let enrollment = BusinessEnrollmentLink(url: url) {
-                router.businessEnrollmentLink = enrollment
-                return
-            }
-            // kenni://x?b=<bundle> — the identity card is embedded in the link and
-            // opens the app directly (no server, no website).
-            if let param = Self.exchangeBundleParam(from: url) {
-                router.incomingBundleParam = param
+                router.open(.businessEnrollment(token: enrollment.token))
+            } else if let param = Self.exchangeBundleParam(from: url) {
+                router.open(.link(param))
             }
         }
-        // Nothing opens on top of the lock screen: requests, links and alerts
-        // wait until KENNI is unlocked.
-        .sheet(item: gated(\.incomingRequestID)) { requestID in
-            IncomingRequestView(requestID: requestID)
-                .interactiveDismissDisabled()
-        }
-        .sheet(item: gated(\.incomingBundleParam)) { param in
-            AddFromLinkView(bundleParam: param)
-        }
-        .sheet(item: gated(\.outboundVerificationID)) { id in
-            OutboundVerificationView(verificationID: id)
-                .interactiveDismissDisabled()
-        }
-        .sheet(item: gated(\.familyAlertID)) { id in
-            FamilyAlertView(alertID: id)
-        }
-        .sheet(item: gated(\.businessEnrollmentLink)) { link in
-            BusinessEnrollmentView(link: link)
-                .interactiveDismissDisabled()
-        }
-        .onChange(of: router.businessRevoked) { _, revoked in
+        .onChange(of: router.businessRevoked, initial: true) { _, revoked in
             guard revoked else { return }
             router.businessRevoked = false
             Task { await businessStore.handleRevocationPush() }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active else { return }
             identityStore.retryLoadIfNeeded()
             offerManagedEnrollment()
+            RelaySync.shared.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             offerManagedEnrollment()
         }
-        .task { offerManagedEnrollment() }
     }
 
-    /// The app is behind its lock (or hasn't been set up yet, where there is
-    /// nothing to protect).
-    private var isBehindLock: Bool {
-        (businessStore.installation != nil || identityStore.isOnboarded) && lock.isLocked
+    /// Before the setup is finished there is nothing to protect.
+    private var isSetUp: Bool {
+        storeError == nil && (businessStore.installation != nil || identityStore.isOnboarded)
     }
 
-    /// A router value that reads as nil while the app is locked.
-    private func gated<Value: Identifiable>(_ keyPath: ReferenceWritableKeyPath<AppRouter, Value?>) -> Binding<Value?> {
-        Binding(
-            get: { isBehindLock ? nil : router[keyPath: keyPath] },
-            set: { router[keyPath: keyPath] = $0 })
-    }
+    private var isBehindLock: Bool { isSetUp && lock.isLocked }
 
     @ViewBuilder
     private var mainContent: some View {
         if let storeError {
             StoreErrorView(details: storeError)
         } else if businessStore.installation != nil {
-            AppLockGate {
-                BusinessHomeView()
-            }
-            .task {
-                UIApplication.shared.registerForRemoteNotifications()
-            }
+            LockedContent { BusinessHomeView() }
+                .task { UIApplication.shared.registerForRemoteNotifications() }
         } else if identityStore.isOnboarded, identityStore.identity != nil {
-            AppLockGate {
-                if preferences.simpleMode { SimpleHomeView() } else { HomeView() }
+            LockedContent {
+                if preferences.simpleMode { SimpleHomeView() } else { MainView() }
             }
-            .task {
-                UIApplication.shared.registerForRemoteNotifications()
-            }
+            .task { UIApplication.shared.registerForRemoteNotifications() }
         } else if identityStore.isWaitingForKeychain {
             WaitingForKeychainView()
         } else {
@@ -196,9 +149,9 @@ struct RootView: View {
     /// MDM: a managed app configuration can carry the business enrollment link
     /// (`kenniBusinessEnrollment`), so fleets enroll without scanning anything.
     private func offerManagedEnrollment() {
-        guard businessStore.installation == nil, router.businessEnrollmentLink == nil,
+        guard businessStore.installation == nil,
               let link = ManagedConfiguration.pendingEnrollment() else { return }
-        router.businessEnrollmentLink = link
+        router.open(.businessEnrollment(token: link.token))
     }
 
     /// Extracts the embedded identity-card parameter from an exchange link.
@@ -260,13 +213,4 @@ enum LegacyDataScrubber {
         }
         UserDefaults.standard.set(true, forKey: pairwiseKey)
     }
-}
-
-// Lets plain String ids drive SwiftUI sheets.
-extension String: @retroactive Identifiable {
-    public var id: String { self }
-}
-
-extension UUID: @retroactive Identifiable {
-    public var id: UUID { self }
 }

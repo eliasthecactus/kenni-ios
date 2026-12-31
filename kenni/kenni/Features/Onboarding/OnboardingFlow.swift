@@ -12,10 +12,9 @@ struct OnboardingFlow: View {
                 .navigationDestination(for: OnboardingStep.self) { step in
                     switch step {
                     case .story: StoryView()
-                    case .choice: ChoiceView()
+                    case .backup: BackupChoiceView()
                     case .phrase: RecoveryPhraseView()
                     case .confirmPhrase: PhraseConfirmView()
-                    case .icloudBackup: ICloudBackupView()
                     case .restore: RestoreView()
                     case .lockSetup: LockSetupView()
                     case .profile: ProfileSetupView()
@@ -27,23 +26,50 @@ struct OnboardingFlow: View {
         .onReceive(NotificationCenter.default.publisher(for: .kenniDeviceDidShake)) { _ in
             showBusinessQuestion = true
         }
-        .accessibilityAction(named: Text(L("Set up a business device"))) {
+        .accessibilityAction(named: Text(L("Set up a company phone"))) {
             showBusinessQuestion = true
         }
         .confirmationDialog(
-            L("Set up this device for a business?"),
+            L("Set up this phone for a company?"),
             isPresented: $showBusinessQuestion,
             titleVisibility: .visible
         ) {
-            Button(L("Continue with business setup")) { showBusinessSetup = true }
+            Button(L("Continue")) { showBusinessSetup = true }
             Button(L("Cancel"), role: .cancel) {}
         } message: {
-            Text(L("You will need the one-time QR or link created by a KENNI administrator."))
+            Text(L("You'll need the one-time code or link from a KENNI administrator."))
         }
-        .sheet(isPresented: $showBusinessSetup) {
-            BusinessEnrollmentView()
+        .fullScreenCover(isPresented: $showBusinessSetup) {
+            BusinessEnrollmentView { showBusinessSetup = false }
         }
         .environment(model)
-        .tint(.kenniBlue)
+    }
+}
+
+/// The frame of every setup step: back, a big sentence, content, buttons below.
+struct SetupPage<Content: View, Buttons: View>: View {
+    let title: String
+    var text: String?
+    var canGoBack = true
+    @ViewBuilder var content: Content
+    @ViewBuilder var buttons: Buttons
+
+    var body: some View {
+        FillingScroll {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    if canGoBack { BackButton() }
+                    Spacer()
+                }
+                .frame(minHeight: 44)
+                Text(title).kenniHeading(40)
+                if let text { Text(text).kenniNote(19) }
+                content
+                Spacer(minLength: 16)
+                buttons
+            }
+        }
+        .kenniScreen()
+        .navigationBarBackButtonHidden(!canGoBack)
     }
 }

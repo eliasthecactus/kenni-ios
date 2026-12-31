@@ -1,113 +1,77 @@
 import SwiftUI
 import SwiftData
 
-/// Saves a scanned or linked identity card. Existing contacts keep the label
-/// you know them by: if their card now carries a different name, the old one
-/// stays as your nickname and the change is shown on their page.
-@MainActor
-enum ContactSaver {
-    static func save(_ bundle: IdentityBundle, method: ExchangeMethod, nickname: String?,
-                     contacts: [Contact], in context: ModelContext) throws {
-        let nickname = nickname?.trimmingCharacters(in: .whitespaces)
-        if let existing = contacts.first(where: { $0.idKey == bundle.id }) {
-            if existing.name != bundle.name {
-                if existing.nickname == nil { existing.nickname = existing.name }
-                existing.previousName = existing.name
-                existing.name = bundle.name
-            }
-            existing.kaKey = bundle.ka
-            if let nickname, !nickname.isEmpty, nickname != existing.displayName {
-                existing.nickname = nickname
-            }
-        } else {
-            let custom = (nickname?.isEmpty == false && nickname != bundle.name) ? nickname : nil
-            context.insert(Contact(idKey: bundle.id, kaKey: bundle.ka, name: bundle.name,
-                                   method: method, nickname: custom))
-        }
-        try context.save()
-    }
-}
-
 /// Shown before a new key is added. Warns loudly when the name is already taken
-/// by another key — the "it's me, I have a new phone" scam.
+/// by another key: the "it's me, I have a new phone" scam.
 struct ContactPreview: View {
     let bundle: IdentityBundle
     let method: ExchangeMethod
     let onAdd: (String?) -> Void
     let onCancel: () -> Void
+    @Environment(\.colorScheme) private var scheme
     @Query private var contacts: [Contact]
     @State private var nickname = ""
     @State private var acknowledgedClash = false
 
-    private var existing: Contact? { contacts.first { $0.idKey == bundle.id } }
     private var clash: Contact? { Contact.nameClash(bundle.name, in: contacts, excluding: bundle.id) }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                Image(systemName: clash == nil ? "person.crop.circle.badge.plus"
-                                               : "person.crop.circle.badge.exclamationmark")
-                    .font(.system(size: 52))
-                    .foregroundStyle(clash == nil ? AnyShapeStyle(KenniGradient.cool)
-                                                  : AnyShapeStyle(Color.kenniAmber))
-                    .padding(.top, 16)
-                    .accessibilityHidden(true)
-                Text(bundle.name)
-                    .font(.title2.bold())
-                FingerprintBadge(fingerprint: bundle.fingerprint)
-
-                if let existing {
-                    Text(existing.name == bundle.name
-                         ? L("You already have %@. This refreshes their card.", existing.displayName)
-                         : L("This is %@ — their card now says “%@”.", existing.displayName, bundle.name))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                } else if let clash {
-                    clashWarning(clash)
-                } else {
-                    Text(method == .link
-                         ? L("Received via link. A link is a good start — scanning each other in person makes it trustworthy.")
-                         : L("Signature checked. If you're together, compare this fingerprint with their screen."))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+        FillingScroll {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    CircleButton(icon: "xmark", label: L("Cancel"), action: onCancel)
+                    Spacer()
                 }
-
-                if existing == nil {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(L("Name in your contacts"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        TextField(bundle.name, text: $nickname)
-                            .padding(12)
-                            .background(Color.kenniCard, in: RoundedRectangle(cornerRadius: 12))
-                            .textContentType(.name)
-                    }
+                SealView(key: bundle.id, size: 220,
+                         color: clash == nil ? .kenniInk : .kenniDanger, line: 0.8,
+                         condition: .unfinished)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, -30)
+                if let clash { clashWarning(clash) } else { intro }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("What do you call them?")).font(.kenni(17, .heavy))
+                    TextField(bundle.name, text: $nickname)
+                        .font(.kenni(20))
+                        .textContentType(.name)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 56)
+                        .background(Color.kenniFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
-
-                Button(clash != nil && existing == nil ? L("Add as a separate contact") : L("Add contact")) {
+                FactRow(label: L("Fingerprint")) {
+                    FingerprintText(fingerprint: bundle.fingerprint, size: 15)
+                }
+                Spacer(minLength: 8)
+                Button(clash == nil ? L("Add %@", shownName) : L("Add as a separate person")) {
                     onAdd(nickname.isEmpty ? nil : nickname)
                 }
-                .buttonStyle(KenniPrimaryButtonStyle(
-                    isEnabled: canAdd,
-                    fill: clash != nil && existing == nil ? .kenniAmber : .white))
+                .buttonStyle(clash == nil ? .kenniPrimary : .kenniDanger)
                 .disabled(!canAdd)
-                Button(L("Cancel"), action: onCancel)
-                    .buttonStyle(KenniSecondaryButtonStyle())
+                if clash != nil {
+                    Button(L("Don't add"), action: onCancel).buttonStyle(.kenniPrimary)
+                }
             }
-            .padding(24)
         }
-        .background(Color.kenniBackground)
-        .onAppear {
-            if let clash, nickname.isEmpty {
-                nickname = L("%@ (new key)", clash.displayName)
-            }
+        .background(Color.kenniGround.ignoresSafeArea())
+        .foregroundStyle(Color.kenniInk)
+    }
+
+    private var shownName: String {
+        let trimmed = nickname.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? bundle.name : trimmed
+    }
+
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(bundle.name).kenniHeading(40)
+            Text(method == .link
+                 ? L("A link is a good start. Meet once and scan each other to complete the seal.")
+                 : L("Is this the person in front of you? Then add them."))
+                .kenniNote(18)
         }
     }
 
     private var canAdd: Bool {
-        guard existing == nil, let clash else { return true }
+        guard let clash else { return true }
         let trimmed = nickname.trimmingCharacters(in: .whitespaces)
         return acknowledgedClash && !trimmed.isEmpty
             && Contact.nameClash(trimmed, in: contacts, excluding: bundle.id) == nil
@@ -115,19 +79,18 @@ struct ContactPreview: View {
     }
 
     private func clashWarning(_ clash: Contact) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(L("You already have a %@ with a different key", clash.displayName),
-                  systemImage: "exclamationmark.triangle.fill")
-                .font(.subheadline.bold())
-                .foregroundStyle(Color.kenniAmber)
-            Text(L("Scammers often claim “it's me, I have a new phone”. Only add this if %@ told you so in person or on a channel you already trust — and give it a different name.", clash.displayName))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Toggle(L("I checked this with them"), isOn: $acknowledgedClash)
-                .font(.footnote.weight(.semibold))
-                .tint(.kenniAmber)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("You already have a %@, with a different seal", clash.displayName)).kenniHeading(34)
+            Text(L("“It's me, I have a new phone” is a common scam. Only add this if %@ told you in person, and give it a different name.",
+                   clash.displayName)).kenniNote(18)
+            Toggle(isOn: $acknowledgedClash) {
+                Text(L("I checked this with them")).font(.kenni(18, .semibold))
+            }
+            .tint(.kenniDanger)
+            .padding(.vertical, 4)
         }
-        .padding(14)
-        .background(Color.kenniAmber.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+        .onAppear {
+            if nickname.isEmpty { nickname = L("%@ (new phone)", clash.displayName) }
+        }
     }
 }

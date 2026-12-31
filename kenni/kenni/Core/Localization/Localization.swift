@@ -75,13 +75,51 @@ final class LanguageStore {
         }
     }
 
+    /// For dates, lists and "4 seconds ago".
+    var locale: Locale {
+        let region = Locale.current.region?.identifier
+        return Locale(identifier: region.map { "\(language.rawValue)_\($0)" } ?? language.rawValue)
+    }
+
     /// English source strings double as keys; missing translations fall back to English.
     func localized(_ key: String) -> String {
         guard let path = Bundle.main.path(forResource: language.rawValue, ofType: "lproj"),
               let bundle = Bundle(path: path) else {
             return NSLocalizedString(key, comment: "")
         }
-        return bundle.localizedString(forKey: key, value: key, table: nil)
+        let text = bundle.localizedString(forKey: key, value: key, table: nil)
+        // The catalog uses plain apostrophes, which are easier to type and search.
+        return language == .german ? text : text.replacingOccurrences(of: "'", with: "\u{2019}")
+    }
+}
+
+/// Dates and times the way people write them. German follows Swiss usage:
+/// 05.11.2026 and 13.30 Uhr.
+enum DateText {
+    static func day(_ date: Date) -> String {
+        let store = LanguageStore.shared
+        return store.language == .german
+            ? date.formatted(swiss("\(day: .twoDigits).\(month: .twoDigits).\(year: .defaultDigits)"))
+            : date.formatted(.dateTime.day().month(.wide).year().locale(store.locale))
+    }
+
+    /// Without the year, for lists.
+    static func shortDay(_ date: Date) -> String {
+        let store = LanguageStore.shared
+        return store.language == .german
+            ? date.formatted(swiss("\(day: .twoDigits).\(month: .twoDigits)."))
+            : date.formatted(.dateTime.day().month(.abbreviated).locale(store.locale))
+    }
+
+    static func time(_ date: Date) -> String {
+        let store = LanguageStore.shared
+        return store.language == .german
+            ? date.formatted(swiss("\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits)")) + " Uhr"
+            : date.formatted(.dateTime.hour().minute().locale(store.locale))
+    }
+
+    private static func swiss(_ format: Date.FormatString) -> Date.VerbatimFormatStyle {
+        .init(format: format, timeZone: .current, calendar: Calendar(identifier: .gregorian))
     }
 }
 
